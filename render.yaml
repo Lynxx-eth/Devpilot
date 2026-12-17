@@ -1,0 +1,19 @@
+# Render Blueprint: free web service. Data lives in an external PostgreSQL database (e.g. Neon free tier),
+# because Render's free services have no persistent disk.
+services:
+  - type: web
+    name: devpilot
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      # Signs sessions and encrypts stored API keys. Generated once by Render; never change it afterwards.
+      - key: DEVPILOT_SECRET_KEY
+        generateValue: true
+      # You type these when creating the Blueprint.
+      - key: DEVPILOT_SETUP_CODE
+        sync: false
+      - key: DEVPILOT_DATABASE_URL
+        sync: false

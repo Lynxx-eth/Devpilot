@@ -1,0 +1,195 @@
+@import "tailwindcss";
+
+/*
+  DevPilot tokens.
+  Colour carries meaning, everywhere:
+    signal (blue)  = something you can do
+    pilot  (cyan)  = something DevPilot wrote or decided
+    amber          = waiting on you
+    go     (green) = done / approved / money in
+    sent   (violet)= sent / contacted
+    stop   (red)   = failed / blocked / opted out
+*/
+@theme {
+  --color-night: #0a0f1c;
+  --color-panel: #10172a;
+  --color-raised: #172038;
+  --color-line: #233050;
+  --color-line-soft: #1a2440;
+  --color-ink: #e8edf7;
+  --color-ink-2: #b7c1d6;
+  --color-muted: #8591ad;
+  --color-faint: #5d6886;
+
+  --color-signal: #4c7dff;
+  --color-signal-2: #3a66e0;
+  --color-pilot: #3dd6e6;
+  --color-amber: #f2b544;
+  --color-go: #3ccb8f;
+  --color-sent: #9a86ff;
+  --color-stop: #f2667a;
+
+  --font-sans: var(--font-instrument), ui-sans-serif, system-ui, sans-serif;
+
+  --radius-card: 14px;
+  --radius-control: 9px;
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background: var(--color-night);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-feature-settings: "ss01", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Page titles use the narrower cut of Instrument Sans: compact, like instrument labels on a panel. */
+.title-cut {
+  font-stretch: 88%;
+  letter-spacing: -0.015em;
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--color-signal) 45%, transparent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-signal);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Thin, quiet scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+/* ---------- motion library ---------- */
+
+/* Skeleton loader */
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--color-raised);
+  border-radius: 8px;
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.05), transparent);
+  animation: skeleton-sweep 1.4s ease-in-out infinite;
+}
+@keyframes skeleton-sweep {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* Shimmer text: DevPilot is working */
+.shimmer-text {
+  background: linear-gradient(
+    100deg,
+    var(--color-muted) 20%,
+    var(--color-pilot) 40%,
+    #e9fdff 50%,
+    var(--color-pilot) 60%,
+    var(--color-muted) 80%
+  );
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.8s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* Error state shake */
+.shake {
+  animation: shake 0.42s var(--ease-out-soft);
+}
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-7px);
+  }
+  40% {
+    transform: translateX(6px);
+  }
+  60% {
+    transform: translateX(-4px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+/* Live dot for "needs you" */
+.pulse-dot {
+  position: relative;
+}
+.pulse-dot::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border-radius: 999px;
+  border: 1.5px solid currentColor;
+  opacity: 0;
+  animation: pulse-ring 2.2s var(--ease-out-soft) infinite;
+}
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.6);
+    opacity: 0;
+  }
+}
+
+/* "Learn more" arrow nudge */
+.nudge-link svg {
+  transition: transform 0.25s var(--ease-spring);
+}
+.nudge-link:hover svg {
+  transform: translateX(3px);
+}
+
+/* Gooey filter host */
+.goo {
+  filter: url(#goo);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
