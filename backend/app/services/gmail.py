@@ -12,6 +12,8 @@ Setup (one time, in Google Cloud Console):
 from __future__ import annotations
 
 import base64
+import hashlib
+import hmac
 import secrets
 import time
 from email.message import EmailMessage
@@ -27,7 +29,7 @@ from . import settings_store as ss
 SCOPES = "https://www.googleapis.com/auth/gmail.modify openid email"
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
 _token_cache: dict[str, tuple[str, float]] = {}
-_pending_states: dict[str, float] = {}
+_used_states: dict[str, float] = {}
 
 
 class GmailError(Exception):
@@ -42,30 +44,99 @@ def connected(db: Session) -> bool:
     return bool(ss.get(db, "gmail.refresh_token"))
 
 
+def _client(db: Session) -> tuple[str, str]:
+    # Copy-pasting from Google Cloud on a phone often adds spaces or line breaks, which Google rejects.
+    return (str(ss.get(db, "gmail.client_id") or "").strip(), str(ss.get(db, "gmail.client_secret") or "").strip())
+
+
+STATE_TTL = 1800
+
+
+def _sign(payload: str) -> str:
+    key = hashlib.sha256(("gmail-oauth:" + get_settings().secret_key).encode()).digest()
+    return hmac.new(key, payload.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def make_state() -> str:
+    # Signed rather than kept in memory, so a Render restart or redeploy mid sign-in doesn't break it.
+    payload = f"{int(time.time())}.{secrets.token_urlsafe(12)}"
+    return f"{payload}.{_sign(payload)}"
+
+
+def check_state(state: str) -> bool:
+    payload, _, sig = (state or "").rpartition(".")
+    if not payload or not hmac.compare_digest(sig, _sign(payload)):
+        return False
+    try:
+        issued = int(payload.split(".", 1)[0])
+    except ValueError:
+        return False
+    if time.time() - issued > STATE_TTL or payload in _used_states:
+        return False
+    _used_states[payload] = time.time()
+    for p, t in list(_used_states.items()):
+        if time.time() - t > STATE_TTL:
+            _used_states.pop(p, None)
+    return True
+
+
+# What Google's error codes mean, and what to do about each one.
+GOOGLE_ERRORS = {
+    "invalid_client": "Google says the client ID or client secret is wrong. In Google Cloud > Credentials, open your "
+                      "OAuth client, copy the Client ID and Client secret again, paste them in Settings, save, then connect",
+    "unauthorized_client": "Google says the client ID or client secret is wrong. In Google Cloud > Credentials, open "
+                           "your OAuth client, copy both again, paste them in Settings, save, then connect",
+    "redirect_uri_mismatch": "The redirect URI in Google Cloud doesn't match DevPilot. Copy the exact redirect URI "
+                             "shown in Settings into your OAuth client's Authorized redirect URIs, save, wait a "
+                             "minute, then connect",
+    "invalid_grant": "Google's one-time sign-in code was already used or expired. Click Connect Gmail again and "
+                     "finish within a few minutes",
+    "access_denied": "Google reports the access was not granted. If your app is in Testing, add your Gmail as a test "
+                     "user on the OAuth consent screen (or publish it to production), then connect and allow every "
+                     "permission",
+    "admin_policy_enforced": "Your Google Workspace admin blocks this app. Use a personal Gmail account",
+    "org_internal": "The OAuth consent screen is set to Internal. Change the user type to External in Google Cloud",
+}
+
+
+def explain_google_error(code: str, description: str = "") -> str:
+    msg = GOOGLE_ERRORS.get(code)
+    if msg:
+        return msg
+    return f"Google refused the sign-in ({code or 'unknown error'}{': ' + description if description else ''})"
+
+
 def auth_url(db: Session) -> str:
-    client_id = ss.get(db, "gmail.client_id")
-    if not client_id or not ss.get(db, "gmail.client_secret"):
+    client_id, client_secret = _client(db)
+    if not client_id or not client_secret:
         raise GmailError("Save your Google OAuth client ID and secret first")
-    state = secrets.token_urlsafe(24)
-    _pending_states[state] = time.time()
+    if not client_id.endswith(".apps.googleusercontent.com"):
+        raise GmailError("That doesn't look like a Google OAuth client ID. It should end in .apps.googleusercontent.com")
     return "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
         "client_id": client_id, "redirect_uri": redirect_uri(), "response_type": "code", "scope": SCOPES,
-        "access_type": "offline", "prompt": "consent", "state": state, "include_granted_scopes": "true",
+        "access_type": "offline", "prompt": "consent", "state": make_state(), "include_granted_scopes": "true",
     })
 
 
 def finish_auth(db: Session, code: str, state: str) -> str:
-    started = _pending_states.pop(state, None)
-    if not started or time.time() - started > 900:
-        raise GmailError("This sign-in link expired. Start again from Settings")
+    if not check_state(state):
+        raise GmailError("This sign-in link expired. Click Connect Gmail again")
+    client_id, client_secret = _client(db)
     r = httpx.post("https://oauth2.googleapis.com/token", data={
-        "code": code, "client_id": ss.get(db, "gmail.client_id"), "client_secret": ss.get(db, "gmail.client_secret"),
+        "code": code, "client_id": client_id, "client_secret": client_secret,
         "redirect_uri": redirect_uri(), "grant_type": "authorization_code"}, timeout=20)
     if r.status_code >= 400:
-        raise GmailError(f"Google refused the sign-in: {r.text[:200]}")
+        try:
+            err = r.json()
+        except ValueError:
+            err = {}
+        raise GmailError(explain_google_error(str(err.get("error", r.status_code)), str(err.get("error_description", ""))[:150]))
     data = r.json()
     if not data.get("refresh_token"):
-        raise GmailError("Google did not return a refresh token. Remove DevPilot's access in your Google account and connect again")
+        raise GmailError("Google did not return a refresh token. Remove DevPilot's access at myaccount.google.com/permissions and connect again")
+    granted = set(str(data.get("scope", "")).split())
+    if granted and "https://www.googleapis.com/auth/gmail.modify" not in granted:
+        raise GmailError("You didn't tick the Gmail permission on Google's screen. Connect again and tick every box")
     ss.put(db, "gmail.refresh_token", data["refresh_token"])
     _token_cache["t"] = (data["access_token"], time.time() + int(data.get("expires_in", 3600)) - 60)
     profile = _get(db, "/profile")
@@ -87,8 +158,9 @@ def _access_token(db: Session) -> str:
     refresh = ss.get(db, "gmail.refresh_token")
     if not refresh:
         raise GmailError("Gmail is not connected")
+    client_id, client_secret = _client(db)
     r = httpx.post("https://oauth2.googleapis.com/token", data={
-        "client_id": ss.get(db, "gmail.client_id"), "client_secret": ss.get(db, "gmail.client_secret"),
+        "client_id": client_id, "client_secret": client_secret,
         "refresh_token": refresh, "grant_type": "refresh_token"}, timeout=20)
     if r.status_code >= 400:
         raise GmailError("Gmail access expired or was revoked. Reconnect Gmail in Settings")

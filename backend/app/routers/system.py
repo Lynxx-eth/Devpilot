@@ -209,6 +209,8 @@ def put_settings(values: dict, db: Session = Depends(get_db)):
             v = max(0.5, min(1.0, float(v)))
         if k in ss.SECRET_KEYS and v == "__keep__":
             continue
+        if k in ("gmail.client_id", "gmail.client_secret"):
+            v = "".join(str(v or "").split())
         ss.put(db, k, v)
     db.commit()
     return get_settings_api(db)
@@ -257,15 +259,17 @@ def gmail_connect(db: Session = Depends(get_db)):
 
 
 @router.get("/gmail/callback")
-def gmail_callback(code: str = "", state: str = "", error: str = "", db: Session = Depends(get_db)):
-    # Reached by Google's redirect. Protected by the one-time `state` value created in /gmail/connect.
+def gmail_callback(code: str = "", state: str = "", error: str = "", error_description: str = "",
+                   db: Session = Depends(get_db)):
+    # Reached by Google's redirect. Protected by the signed one-time `state` value created in /gmail/connect.
+    from urllib.parse import quote
     front = get_settings().frontend_origin.rstrip("/")
     if error or not code:
-        return RedirectResponse(f"{front}/settings?gmail=error&reason={error or 'cancelled'}#gmail")
+        reason = gmail.explain_google_error(error, error_description[:150]) if error else "Sign-in was cancelled"
+        return RedirectResponse(f"{front}/settings?gmail=error&reason={quote(reason)}#gmail")
     try:
         gmail.finish_auth(db, code, state)
     except gmail.GmailError as e:
-        from urllib.parse import quote
         return RedirectResponse(f"{front}/settings?gmail=error&reason={quote(str(e))}#gmail")
     return RedirectResponse(f"{front}/settings?gmail=connected#gmail")
 

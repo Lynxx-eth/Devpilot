@@ -50,10 +50,15 @@ export default function SettingsPage() {
   const [pw, setPw] = useState({ current: "", next: "" });
 
   useEffect(() => { if (data) setV(data.values); }, [data]);
+  const [gmailError, setGmailError] = useState("");
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("gmail") === "connected") toast("Gmail connected");
-    if (q.get("gmail") === "error") toast(q.get("reason") || "Gmail connection failed", "error");
+    if (q.get("gmail") === "error") {
+      const reason = q.get("reason") || "Gmail connection failed";
+      setGmailError(reason);
+      toast("Gmail didn't connect. The reason is in the Gmail section", "error");
+    }
   }, [toast]);
 
   if (loading || !data) return <div><PageHeader title="Settings" explain="Connections, safety rules and spending limits." /><Skeleton className="h-96 rounded-2xl" /></div>;
@@ -165,6 +170,12 @@ export default function SettingsPage() {
             </div>
           ) : (
             <>
+              {gmailError && (
+                <div role="alert" className="rounded-xl border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-sm text-ink">
+                  <b className="block text-red-300">Gmail didn&apos;t connect</b>
+                  <span className="mt-0.5 block text-ink-2">{gmailError}</span>
+                </div>
+              )}
               <ol className="list-decimal space-y-1.5 pl-5 text-sm text-ink-2">
                 <li>In Google Cloud Console, create a project and enable the Gmail API.</li>
                 <li>OAuth consent screen: External, add yourself as a test user, then set publishing status to <b className="text-ink">In production</b>. In Testing mode Google expires access every 7 days. You&apos;ll see an &ldquo;unverified app&rdquo; warning; that&apos;s expected for a personal app.</li>

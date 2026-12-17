@@ -320,3 +320,43 @@ def test_long_text_is_trimmed_to_column(client):
     db.commit()
     assert len(lead.company) == 200 and len(lead.industry) == 120
     db.close()
+
+
+def test_gmail_connect_survives_restart_and_explains_errors(client, monkeypatch):
+    from urllib.parse import parse_qs, unquote, urlparse
+    import httpx
+
+    r = client.put("/api/settings", json={"gmail.client_id": " 123-abc.apps.googleusercontent.com \n",
+                                          "gmail.client_secret": " GOCSPX-secret\n"})
+    assert r.status_code == 200
+    url = client.get("/api/gmail/connect").json()["url"]
+    q = parse_qs(urlparse(url).query)
+    assert q["client_id"] == ["123-abc.apps.googleusercontent.com"]
+    state = q["state"][0]
+    gmail._used_states.clear()  # a restart wipes memory; the signed state must still be accepted
+
+    posted = {}
+
+    def fake_post(url, data=None, timeout=None):
+        posted.update(data)
+        return httpx.Response(401, json={"error": "invalid_client", "error_description": "Unauthorized"})
+
+    monkeypatch.setattr(gmail.httpx, "post", fake_post)
+    r = client.get(f"/api/gmail/callback?code=abc&state={state}", follow_redirects=False)
+    assert posted["client_secret"] == "GOCSPX-secret"
+    reason = unquote(r.headers["location"])
+    assert "gmail=error" in reason and "client ID or client secret is wrong" in reason
+
+    # The same state can't be replayed, and a forged one is rejected.
+    r = client.get(f"/api/gmail/callback?code=abc&state={state}", follow_redirects=False)
+    assert "expired" in unquote(r.headers["location"])
+    assert not gmail.check_state(state[:-1] + ("0" if state[-1] != "0" else "1"))
+
+    r = client.get("/api/gmail/callback?error=access_denied", follow_redirects=False)
+    assert "test user" in unquote(r.headers["location"])
+
+
+def test_gmail_rejects_non_google_client_id(client):
+    client.put("/api/settings", json={"gmail.client_id": "my-project-name", "gmail.client_secret": "x"})
+    r = client.get("/api/gmail/connect")
+    assert r.status_code == 400 and "apps.googleusercontent.com" in r.json()["detail"]
