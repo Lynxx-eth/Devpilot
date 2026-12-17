@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Instrument_Sans } from "next/font/google";
 import { ToastProvider } from "@/components/motion/toast";
 import "./globals.css";
@@ -12,6 +12,14 @@ const instrument = Instrument_Sans({
 export const metadata: Metadata = {
   title: "DevPilot",
   description: "Your freelance business, in one place.",
+  applicationName: "DevPilot",
+  // Opened from the home screen it runs full-screen, named DevPilot, with no Safari bars.
+  appleWebApp: { capable: true, title: "DevPilot", statusBarStyle: "black" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0a0f1c",
+  colorScheme: "dark",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
