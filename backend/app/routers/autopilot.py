@@ -18,8 +18,15 @@ SOURCES = {
                   "explain": "This month's 'Who is hiring' posts that match your keywords. They already have budget."},
     "show_hn": {"label": "New launches with a waitlist (Show HN)",
                 "explain": "Recent launch posts that mention a waitlist or early access: pre-launch products."},
+    "dexscreener": {"label": "New tokens and meme coins (DEX Screener)",
+                    "explain": "Tokens whose teams just paid for a DEX Screener profile or boost, so they have a budget. "
+                               "Those with no website, or a weak one, need a landing page, dapp or bot."},
+    "job_boards": {"label": "Contract and web3 jobs (job boards)",
+                   "explain": "Remote OK, Remotive and We Work Remotely posts matching your job keywords. DevPilot "
+                              "drafts an application; you apply on their page."},
     "maps": {"label": "Local businesses (maps)",
-             "explain": "Your saved local search: businesses with no website or a weak one, with phone numbers."},
+             "explain": "Businesses with no website or a weak one, with phone numbers. Each run searches the next areas and "
+                      "business types from your automatic list."},
 }
 
 
@@ -48,6 +55,9 @@ def status(db: Session = Depends(get_db)):
             "area": ss.get(db, "local.area"),
             "radius_km": ss.get(db, "local.radius_km"),
             "google_key_set": bool(ss.get(db, "google.places_key")),
+            "auto_areas": ss.get(db, "local.auto_areas") or [],
+            "auto_categories": ss.get(db, "local.auto_categories") or [],
+            "per_run": ss.get(db, "local.per_run"),
         },
     }
 
@@ -61,14 +71,17 @@ def run_local(data: LocalIn, db: Session = Depends(get_db)):
     ss.put(db, "local.area", data.area.strip())
     ss.put(db, "local.radius_km", data.radius_km)
     db.commit()
-    if not pipeline.run_in_background("", ["maps"]):
+    if not pipeline.run_in_background("", ["maps_now"]):
         raise HTTPException(409, "Autopilot is already running. Wait for it to finish")
     return {"started": True}
 
 
 @router.post("/run")
 def run(data: RunIn):
-    sources = [s for s in data.sources if s in SOURCES] if data.sources is not None else None
+    if data.sources == ["all"]:  # "Find everything": every source, whatever is ticked
+        sources = list(SOURCES)
+    else:
+        sources = [s for s in data.sources if s in SOURCES] if data.sources is not None else None
     if not pipeline.run_in_background(data.pasted, sources):
         raise HTTPException(409, "Autopilot is already running. Wait for it to finish")
     return {"started": True}

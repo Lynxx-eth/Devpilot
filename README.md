@@ -57,7 +57,16 @@ Sources, all free and public:
 - **DefiLlama:** crypto protocols listed recently, filtered by maximum TVL
 - **Hacker News "Who is hiring":** this month's posts matching your keywords (crypto, web3, solidity…)
 - **Show HN:** recent launches mentioning a waitlist or early access
+- **DEX Screener:** new tokens and meme coins whose teams just paid for a token profile or a boost, so they have a
+  marketing budget. Tokens with no website, or a weak one, are pitched a landing page, dapp or bot. Tokens below your
+  minimum liquidity (default $10,000) are skipped.
+- **Job boards:** Remote OK, Remotive and We Work Remotely posts matching your **job keywords**. By default only
+  contract or freelance roles and crypto/web3 jobs are kept. Each job gets a drafted application and a link to the
+  post; you apply on their page.
+- **Local businesses:** see below
 - **Pasted websites:** for example from X searches like "join the waitlist"
+
+**Find everything** runs every source at once. **Ticked sources only** runs the ones you ticked.
 
 How it works:
 
@@ -65,12 +74,20 @@ How it works:
 - It finds a contact email on the Contact or About pages and picks up X, Telegram and Discord links.
 - Qualified leads with an email get a first-email draft. **Needs you, Approve all** sends them in one tap, within your daily send cap.
 - Leads with no email get a **Write a DM** button. You send DMs yourself, because X and Telegram ban automated DMs.
-- Switch on **Run every day** to run Autopilot at 07:00 UTC, with a summary sent to Notifications and Telegram.
+- Job leads get a **Job application** draft and an **Open the job post** button.
+- Switch on **Run automatically** and choose once, twice or four times a day (UTC). A summary goes to Notifications and
+  Telegram.
+- Sources take turns filling the "new leads per run" limit, so one big source can't crowd out the others.
 
 ### Local businesses on the map
 
 On **Find clients, Local businesses on the map**, pick a business type and an area, for example
-"Restaurants, Lekki, Lagos".
+"Restaurants, Lekki, Lagos". The crosshair button fills in your current location.
+
+- **Automatic:** list your areas (one per line) and tick business types under **Search automatically**. Every
+  Autopilot run searches the next few area and type pairs, so over a few days it covers all of them without you typing.
+- **Busy servers:** the free OpenStreetMap servers are often busy, especially from cloud hosts. DevPilot tries four
+  servers, then a smaller circle, before giving up. For reliable results, add a Google Places key.
 
 - **Data source:** OpenStreetMap is free with no key. If you save a **Google Places API key**, DevPilot uses Google Maps
   data instead, with ratings and review counts. Google needs a billing account; check Google's pricing page for the

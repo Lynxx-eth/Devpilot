@@ -13,6 +13,9 @@ def score_lead(lead: Lead, analysis: LeadAnalysis | None, portfolio_industries: 
         reasons.append({"points": points, "reason": text})
 
     socials = lead.socials or {}
+    details = lead.details or {}
+    if details.get("type") == "job":
+        return _score_job(lead, details, analysis)
     if lead.email:
         add(15, "Has a direct contact email")
     elif lead.phone:
@@ -29,6 +32,15 @@ def score_lead(lead: Lead, analysis: LeadAnalysis | None, portfolio_industries: 
         add(20, "Publicly hiring developers right now, so budget exists")
     elif lead.source == "defillama":
         add(5, "Newly listed crypto project")
+
+    if details.get("type") == "token":
+        add(10, "Paid for a DEX Screener token profile: an active team with a budget")
+        if details.get("boosts"):
+            add(15, f"Paid for {details['boosts']} DEX Screener boosts: they spend money on marketing")
+        if (details.get("liquidity") or 0) >= 50_000:
+            add(5, f"Healthy liquidity (about ${details['liquidity']:,.0f})")
+        if not lead.website:
+            add(30, "No website yet: a landing page or dapp is an easy, clear first project")
 
     place = lead.place or {}
     if lead.source == "maps":
@@ -76,5 +88,30 @@ def score_lead(lead: Lead, analysis: LeadAnalysis | None, portfolio_industries: 
     elif lead.website:
         add(0, "Not researched yet")
 
+    total = max(0, min(100, sum(r["points"] for r in reasons)))
+    return total, reasons
+
+
+def _score_job(lead: Lead, d: dict, analysis: LeadAnalysis | None) -> tuple[int, list[dict]]:
+    """Job posts: a qualified job is paid work you can apply for today."""
+    reasons: list[dict] = []
+
+    def add(points: int, text: str) -> None:
+        reasons.append({"points": points, "reason": text})
+
+    add(15, f"Open job post on {d.get('board') or 'a job board'}: you can apply right away")
+    add(10, "Actively hiring, so the budget is already approved")
+    if d.get("contract"):
+        add(20, "Contract or freelance role: fits a freelancer")
+    if d.get("web3"):
+        add(20, "Crypto/web3 work: matches your focus")
+    if len(d.get("matched") or []) >= 2:
+        add(5, f"Matches several of your keywords ({', '.join(d['matched'][:3])})")
+    if d.get("salary"):
+        add(5, f"Pay is listed ({d['salary']})")
+    if lead.email:
+        add(5, "Has a direct contact email too")
+    if analysis and not analysis.error and (analysis.signals or {}).get("web3"):
+        add(5, "Their website confirms a crypto/web3 company")
     total = max(0, min(100, sum(r["points"] for r in reasons)))
     return total, reasons

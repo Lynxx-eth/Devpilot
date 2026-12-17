@@ -47,6 +47,7 @@ export interface Lead {
   address: string | null;
   maps_url: string | null;
   place: { provider?: "google" | "osm"; category?: string; rating?: number | null; reviews?: number } | null;
+  details: LeadDetails | null;
   status: LeadStatus;
   score: number;
   score_reasons: ScoreReason[];
@@ -63,8 +64,12 @@ export interface AutopilotRun {
   started?: string;
   finished?: string;
   error?: string;
-  sources?: Record<string, { found: number; error?: string; provider?: string; no_website?: number }>;
+  sources?: Record<string, {
+    found: number; error?: string; provider?: string; no_website?: number; warning?: string;
+    searched?: string[]; boards?: Record<string, number | string>;
+  }>;
   to_call?: number;
+  to_apply?: number;
   added?: number;
   researched?: number;
   qualified?: number;
@@ -85,6 +90,9 @@ export interface AutopilotStatus {
     area: string;
     radius_km: number;
     google_key_set: boolean;
+    auto_areas: string[];
+    auto_categories: string[];
+    per_run: number;
   };
 }
 
@@ -303,3 +311,15 @@ export interface PortfolioEntry {
   image_url: string;
   verified: boolean;
 }
+
+/** Extra facts for job posts and tokens found by Autopilot. */
+export type LeadDetails =
+  | {
+      type: "job"; board: string; title: string; post_url: string; apply_url: string; salary: string;
+      location: string; job_type: string; contract: boolean; web3: boolean; matched: string[]; posted: string;
+    }
+  | {
+      type: "token"; chain: string; symbol: string; address: string; liquidity: number; market_cap: number;
+      boosts: number; age_days: number | null; post_url: string;
+    }
+  | { type?: undefined };

@@ -55,6 +55,8 @@ SOURCE_INTRO = {
     "show_hn": "I saw {company} on Show HN and took a look at the site.",
     "defillama": "I came across {company} on DefiLlama and took a look at the site.",
     "maps": "I came across {company} while looking at local businesses in your area.",
+    "dexscreener": "I came across {company} on DEX Screener and had a look at the project.",
+    "job_boards": "I saw that {company} is hiring and I'd like to help, as a contractor.",
 }
 
 
@@ -97,7 +99,9 @@ def _ai_draft(db: Session, lead: Lead, follow_up_step: int = 0) -> tuple[str, st
                  "country": lead.country, "kind": lead.kind,
                  "found_via": {"hn_hiring": "their job post in Hacker News 'Who is hiring'",
                                "show_hn": "their Show HN launch post", "defillama": "their DefiLlama listing",
-                               "maps": "their map listing as a local business"}
+                               "maps": "their map listing as a local business",
+                               "dexscreener": "their token listing on DEX Screener",
+                               "job_boards": "their job post on " + ((lead.details or {}).get("board") or "a job board")}
                  .get(lead.source, "their website")},
         "website_findings": (analysis.opportunities if analysis else [])
         or (["They have no website; people searching online only find their map listing."] if not lead.website else []),

@@ -107,6 +107,8 @@ class Lead(Stamped, Base):
     maps_url: Mapped[str | None] = mapped_column(String(400), nullable=True, default="")
     # {"provider": "google"|"osm", "category": str, "rating": float, "reviews": int}
     place: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
+    # Job posts and tokens: {"type": "job", "title", "apply_url", "board", ...} or {"type": "token", "chain", ...}
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="new", index=True)
     score: Mapped[int] = mapped_column(Integer, default=0)
     score_reasons: Mapped[list[dict]] = mapped_column(JSON, default=list)

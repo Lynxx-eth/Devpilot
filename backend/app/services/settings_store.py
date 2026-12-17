@@ -31,8 +31,14 @@ DEFAULTS: dict[str, Any] = {
     "replies.booking_link": "",
     # Autopilot: find leads from public sources, research them and draft first emails for approval
     "autopilot.enabled": False,
-    "autopilot.sources": ["defillama", "hn_hiring", "show_hn"],
+    "autopilot.sources": ["defillama", "hn_hiring", "show_hn", "dexscreener", "job_boards"],
     "autopilot.max_new_leads": 30,  # per run
+    "autopilot.runs_per_day": 1,  # 1, 2 or 4
+    "autopilot.job_keywords": ("web3, blockchain, crypto, solidity, smart contract, defi, solana, ethereum, nft, "
+                               "react, next.js, typescript, node, full stack, frontend, web developer, wordpress, "
+                               "shopify, landing page"),
+    "autopilot.jobs_include_fulltime": False,  # off: only contract/freelance work and web3 jobs
+    "autopilot.dex_min_liquidity": 10_000,  # skip tokens with less liquidity (likely dead or rugged)
     "autopilot.defillama_days": 45,  # only projects listed in the last N days
     "autopilot.defillama_max_tvl": 5_000_000,  # smaller projects are likelier to need a freelancer
     "autopilot.keywords": "crypto, web3, blockchain, defi, solidity, ethereum, solana, nft, wallet, token, dapp",
@@ -43,6 +49,11 @@ DEFAULTS: dict[str, Any] = {
     "local.category": "restaurants",
     "local.area": "",
     "local.radius_km": 5,
+    # Automatic local search: each Autopilot run takes the next (business type, area) pairs from these lists
+    "local.auto_areas": [],
+    "local.auto_categories": ["restaurants", "real_estate"],
+    "local.per_run": 2,
+    "local.cursor": 0,
     # Notifications
     "notify.telegram_enabled": False,
     "notify.telegram_chat_id": "",

@@ -86,17 +86,71 @@ const SOCIAL_LABEL: Record<string, string> = { x: "X", telegram: "Telegram", dis
 const SOURCE_LABEL: Record<string, string> = {
   manual: "manual entry", csv: "a CSV", url: "a pasted list", defillama: "DefiLlama (new crypto project)",
   hn_hiring: "Hacker News Who is hiring", show_hn: "a Show HN launch", maps: "a map search",
+  dexscreener: "DEX Screener (new token)", job_boards: "a job board",
 };
+const SOURCE_FILTERS: [string, string][] = [
+  ["", "All sources"], ["job_boards", "Job posts"], ["dexscreener", "Tokens and meme coins"], ["defillama", "Crypto projects"],
+  ["maps", "Local businesses"], ["hn_hiring", "Hacker News hiring"], ["show_hn", "Show HN launches"], ["url", "Pasted websites"],
+  ["manual", "Added by hand"], ["csv", "CSV imports"],
+];
 
-type Channel = "dm" | "text" | "call";
+type Channel = "dm" | "text" | "call" | "apply";
 const CHANNELS: { key: Channel; label: string; button: string }[] = [
+  { key: "apply", label: "Job application", button: "Write my application" },
   { key: "call", label: "Call script", button: "Write a call script" },
   { key: "text", label: "WhatsApp / text", button: "Write a text message" },
   { key: "dm", label: "Social DM", button: "Write a DM" },
 ];
 
-function PitchSection({ id, socials, phone }: { id: number; socials: NonNullable<Lead["socials"]>; phone: string }) {
-  const [channel, setChannel] = useState<Channel>(phone ? "call" : "dm");
+const money = (n: number) => `$${Math.round(n).toLocaleString()}`;
+
+/** Job post or token facts, with links back to where they were found (job boards ask for that). */
+function DetailsCard({ details: d }: { details: NonNullable<Lead["details"]> }) {
+  if (d.type === "job") {
+    return (
+      <section className="rounded-xl border border-line-soft bg-raised/50 p-4">
+        <p className="text-xs text-muted">Job post on {d.board}{d.posted ? `, ${d.posted}` : ""}</p>
+        <h3 className="mt-0.5 font-semibold">{d.title}</h3>
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {d.contract && <Badge tone="go">Contract / freelance</Badge>}
+          {d.web3 && <Badge tone="sent">Web3</Badge>}
+          {d.job_type && !d.contract && <Badge tone="muted">{d.job_type}</Badge>}
+          {d.salary && <Badge tone="muted">{d.salary}</Badge>}
+          {d.location && <Badge tone="muted">{d.location}</Badge>}
+        </div>
+        {d.matched.length > 0 && <p className="mt-2 text-xs text-faint">Matched your keywords: {d.matched.join(", ")}</p>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <a href={d.post_url} target="_blank" rel="noreferrer noopener"><Button size="sm" variant="secondary">Read the post on {d.board}<ExternalLink size={12} /></Button></a>
+        </div>
+      </section>
+    );
+  }
+  if (d.type === "token") {
+    return (
+      <section className="rounded-xl border border-line-soft bg-raised/50 p-4">
+        <p className="text-xs text-muted">Token on {d.chain}{d.age_days !== null ? `, trading for ${d.age_days} days` : ""}</p>
+        <div className="mt-2 grid grid-cols-3 gap-2 text-sm">
+          <div><p className="text-xs text-faint">Liquidity</p><p className="tnum">{money(d.liquidity)}</p></div>
+          <div><p className="text-xs text-faint">Market cap</p><p className="tnum">{money(d.market_cap)}</p></div>
+          <div><p className="text-xs text-faint">Paid boosts</p><p className="tnum">{d.boosts}</p></div>
+        </div>
+        <p className="mt-3 text-xs text-amber">
+          Meme-coin teams can disappear overnight. Ask for payment upfront (USDC/USDT) or per milestone, and never send
+          anything to a wallet or sign a transaction they ask you to.
+        </p>
+        <div className="mt-3">
+          <a href={d.post_url} target="_blank" rel="noreferrer noopener"><Button size="sm" variant="secondary">See the chart on DEX Screener<ExternalLink size={12} /></Button></a>
+        </div>
+      </section>
+    );
+  }
+  return null;
+}
+
+function PitchSection({ id, socials, phone, applyUrl }: { id: number; socials: NonNullable<Lead["socials"]>; phone: string; applyUrl?: string }) {
+  // Job posts: an application. Local businesses: call or text. Everyone else: a DM.
+  const channels = CHANNELS.filter((c) => (applyUrl ? c.key === "apply" || c.key === "dm" : c.key !== "apply"));
+  const [channel, setChannel] = useState<Channel>(applyUrl ? "apply" : phone ? "call" : "dm");
   const [text, setText] = useState<Partial<Record<Channel, string>>>({});
   const toast = useToast();
   const links = Object.entries(socials).filter(([k, v]) => v && k !== "discord");
@@ -106,11 +160,13 @@ function PitchSection({ id, socials, phone }: { id: number; socials: NonNullable
     <section className="rounded-xl border border-line-soft bg-night/40 p-4">
       <h3 className="font-semibold">Reach them directly</h3>
       <p className="text-[13px] text-muted">
-        For local businesses a call or WhatsApp works far better than email, and founders often answer DMs first.
-        DevPilot writes it; you call or send it yourself.
+        {applyUrl
+          ? "Apply on their job page with this note. Short, specific applications sent early get the most replies."
+          : "For local businesses a call or WhatsApp works far better than email, and founders often answer DMs first."}
+        {" "}DevPilot writes it; you send it yourself.
       </p>
       <div className="mt-3 flex flex-wrap gap-1.5" role="tablist">
-        {CHANNELS.map((c) => (
+        {channels.map((c) => (
           <button key={c.key} role="tab" aria-selected={channel === c.key} onClick={() => setChannel(c.key)}
             className={cx("rounded-full px-3 py-1 text-xs", channel === c.key ? "bg-signal/20 text-ink" : "bg-raised text-muted hover:text-ink")}>
             {c.label}
@@ -119,11 +175,14 @@ function PitchSection({ id, socials, phone }: { id: number; socials: NonNullable
       </div>
       {current ? (
         <div className="mt-3 space-y-2">
-          <Textarea rows={channel === "call" ? 10 : 4} value={current} onChange={(e) => setText({ ...text, [channel]: e.target.value })} />
+          <Textarea rows={channel === "call" || channel === "apply" ? 10 : 4} value={current} onChange={(e) => setText({ ...text, [channel]: e.target.value })} />
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="primary" onClick={async () => { await navigator.clipboard.writeText(current); toast("Copied"); }}>
               <Copy size={14} />Copy
             </Button>
+            {channel === "apply" && applyUrl && (
+              <a href={applyUrl} target="_blank" rel="noreferrer noopener"><Button size="sm" variant="secondary">Open the job post to apply<ExternalLink size={12} /></Button></a>
+            )}
             {channel === "call" && phone && <a href={`tel:${digits}`}><Button size="sm" variant="secondary"><Phone size={14} />Call {phone}</Button></a>}
             {channel === "text" && digits.startsWith("+") && (
               <a href={`https://wa.me/${digits.slice(1)}?text=${encodeURIComponent(current)}`} target="_blank" rel="noreferrer noopener">
@@ -144,7 +203,7 @@ function PitchSection({ id, socials, phone }: { id: number; socials: NonNullable
               const r = await post<{ text: string }>(`/leads/${id}/dm?channel=${channel}`);
               setText((t) => ({ ...t, [channel]: r.text }));
             }} />
-          {channel !== "dm" && !phone && <p className="mt-2 text-xs text-faint">No phone number saved for this lead. Add one with Edit, or look it up on their map listing.</p>}
+          {(channel === "call" || channel === "text") && !phone && <p className="mt-2 text-xs text-faint">No phone number saved for this lead. Add one with Edit, or look it up on their map listing.</p>}
           {channel === "dm" && links.length === 0 && <p className="mt-2 text-xs text-faint">No social links found yet. Check the website to look for some.</p>}
         </div>
       )}
@@ -209,7 +268,7 @@ function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () =>
             {lead.website && <a href={lead.website} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><Globe size={14} />{lead.domain}<ExternalLink size={12} /></a>}
             {lead.phone && <a href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`} className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><Phone size={14} />{lead.phone}</a>}
             {lead.maps_url && <a href={lead.maps_url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><MapPin size={14} />Map<ExternalLink size={12} /></a>}
-            {lead.source === "maps" && !lead.website && <Badge tone="amber">No website</Badge>}
+            {(lead.source === "maps" || lead.details?.type === "token") && !lead.website && <Badge tone="amber">No website</Badge>}
             {Object.entries(lead.socials ?? {}).map(([k, url]) => url && (
               <a key={k} href={url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline">
                 <AtSign size={14} />{SOCIAL_LABEL[k] ?? k}<ExternalLink size={12} />
@@ -222,6 +281,8 @@ function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () =>
             options={FILTERS.filter(Boolean).map((s) => ({ value: s as LeadStatus, label: LEAD_STATUS[s].label, hint: LEAD_STATUS[s].explain }))} />
         </div>
       </div>
+
+      {lead.details?.type && <DetailsCard details={lead.details} />}
 
       <section>
         <div className="mb-3 flex items-center justify-between">
@@ -311,7 +372,8 @@ function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () =>
         {!lead.email && <p className="mt-2 text-xs text-amber">Add an email address (or check the website to find one) before drafting.</p>}
       </section>
 
-      <PitchSection id={id} socials={lead.socials ?? {}} phone={lead.phone ?? ""} />
+      <PitchSection id={id} socials={lead.socials ?? {}} phone={lead.phone ?? ""}
+        applyUrl={lead.details?.type === "job" ? lead.details.apply_url : undefined} />
 
       <section className="border-t border-line-soft pt-4">
         <p className="mb-3 text-xs text-faint">
@@ -341,13 +403,16 @@ export default function LeadsPage() {
   const newParam = useQueryParam("new");
   const statusParam = useQueryParam("status");
   const leadParam = useQueryParam("l");
+  const sourceParam = useQueryParam("source");
+  const [source, setSource] = useState("");
 
   useEffect(() => { if (newParam) { setSheet("add"); clearQuery(); } }, [newParam]);
   useEffect(() => { if (statusParam) setStatus(statusParam as LeadStatus); }, [statusParam]);
   useEffect(() => { if (leadParam) setOpen(Number(leadParam)); }, [leadParam]);
+  useEffect(() => { if (sourceParam) setSource(sourceParam); }, [sourceParam]);
   useEffect(() => { const t = setTimeout(() => setDebounced(q), 220); return () => clearTimeout(t); }, [q]);
 
-  const path = useMemo(() => `/leads?status=${status}&q=${encodeURIComponent(debounced)}`, [status, debounced]);
+  const path = useMemo(() => `/leads?status=${status}&q=${encodeURIComponent(debounced)}&source=${source}`, [status, debounced, source]);
   const { data, loading, reload } = useData<{ leads: Lead[]; counts: Record<string, number> }>(path);
   const total = data ? Object.values(data.counts).reduce((s, n) => s + n, 0) : 0;
   const openLead = data?.leads.find((l) => l.id === open);
@@ -362,6 +427,9 @@ export default function LeadsPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="w-full max-w-xs"><SearchInput value={q} onChange={setQ} placeholder="Search name, email, industry" /></div>
+        <Select aria-label="Filter by source" value={source} onChange={(e) => setSource(e.target.value)} className="w-auto">
+          {SOURCE_FILTERS.map(([k, label]) => <option key={k || "all"} value={k}>{label}</option>)}
+        </Select>
         <div className="flex flex-wrap gap-1" role="tablist" aria-label="Filter by status">
           {FILTERS.map((s) => {
             const active = status === s;

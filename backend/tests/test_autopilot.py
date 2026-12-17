@@ -199,3 +199,167 @@ def test_local_search_needs_an_area(client):
     summary = pipeline.run_autopilot(db, sources=["maps"])
     db.close()
     assert "area" in summary["sources"]["maps"]["error"]
+
+
+def test_osm_tries_the_next_map_server_when_one_is_busy(monkeypatch):
+    monkeypatch.setattr(discovery, "_get_json", lambda url, params=None: [{"lat": "6.44", "lon": "3.47"}])
+    tried = []
+
+    def flaky(url, data):
+        tried.append(url)
+        if len(tried) < 3:
+            raise discovery.SourceError("busy")
+        return OSM_RESPONSE
+
+    monkeypatch.setattr(discovery, "_post_form", flaky)
+    items, _ = discovery.local_businesses("restaurants", "Lekki, Lagos", 5)
+    assert len(items) == 2 and tried[:3] == discovery.OVERPASS_SERVERS[:3]
+
+    monkeypatch.setattr(discovery, "_post_form", lambda url, data: (_ for _ in ()).throw(discovery.SourceError("x")))
+    try:
+        discovery.local_businesses("restaurants", "Lekki, Lagos", 5)
+        raise AssertionError("expected an error")
+    except discovery.SourceError as e:
+        assert "Google Places key" in str(e)
+
+
+def test_geocode_accepts_my_location_coordinates(monkeypatch):
+    monkeypatch.setattr(discovery, "_get_json", lambda url, params=None: (_ for _ in ()).throw(AssertionError("no")))
+    assert discovery.geocode("6.4474, 3.4553") == (6.4474, 3.4553)
+
+
+def test_local_search_rotates_through_saved_areas(client, monkeypatch):
+    _fake_osm(monkeypatch)
+    monkeypatch.setattr(research, "fetch", fake_fetch)
+    client.put("/api/settings", json={"local.auto_areas": "Lekki, Lagos\nIkeja, Lagos",
+                                      "local.auto_categories": ["restaurants", "salons"], "local.per_run": 2})
+    db = SessionLocal()
+    first = pipeline.run_autopilot(db, sources=["maps"])["sources"]["maps"]["searched"]
+    second = pipeline.run_autopilot(db, sources=["maps"])["sources"]["maps"]["searched"]
+    db.close()
+    assert [s.split(":")[0] for s in first] == ["Restaurants in Lekki, Lagos", "Hair and beauty salons in Lekki, Lagos"]
+    assert [s.split(":")[0] for s in second] == ["Restaurants in Ikeja, Lagos", "Hair and beauty salons in Ikeja, Lagos"]
+
+
+DEX_PROFILE = [{"chainId": "solana", "tokenAddress": "AbcPump", "url": "https://dexscreener.com/solana/abc",
+                "description": "The friendliest frog on Solana", "links": [{"type": "twitter", "url": "https://x.com/frog"},
+                                                                          {"type": "telegram", "url": "https://t.me/frog"}]},
+               {"chainId": "solana", "tokenAddress": "DeadCoin", "links": [{"type": "twitter", "url": "https://x.com/d"}]}]
+DEX_BOOSTS = [{"chainId": "base", "tokenAddress": "0xBEEF", "totalAmount": 30,
+               "links": [{"label": "Website", "url": "https://linktr.ee/beef"}, {"url": "https://beef.fun"},
+                         {"type": "twitter", "url": "https://x.com/beef"}]}]
+
+
+def _fake_dex(url, params=None):
+    if "token-profiles" in url:
+        return DEX_PROFILE
+    if "token-boosts/latest" in url:
+        return DEX_BOOSTS
+    if "token-boosts/top" in url:
+        return []
+    if "/tokens/v1/solana/" in url:
+        return [{"url": "https://dexscreener.com/solana/pair1", "baseToken": {"address": "AbcPump", "name": "Frog",
+                 "symbol": "FROG"}, "liquidity": {"usd": 42000}, "marketCap": 900000, "pairCreatedAt": 0},
+                {"url": "https://dexscreener.com/solana/pair2", "baseToken": {"address": "DeadCoin", "name": "Dead",
+                 "symbol": "DED"}, "liquidity": {"usd": 300}}]
+    if "/tokens/v1/base/" in url:
+        return [{"url": "https://dexscreener.com/base/pair3", "baseToken": {"address": "0xbeef", "name": "Beef",
+                 "symbol": "BEEF"}, "liquidity": {"usd": 80000}, "marketCap": 2_000_000}]
+    raise AssertionError(url)
+
+
+def test_dexscreener_finds_tokens_with_a_budget(monkeypatch):
+    monkeypatch.setattr(discovery, "_get_json", _fake_dex)
+    out = discovery.dexscreener(min_liquidity=10_000)
+    assert [c["company"] for c in out] == ["Beef ($BEEF)", "Frog ($FROG)"]  # boosted first, dead coin skipped
+    beef, frog = out
+    assert beef["website"] == "https://beef.fun" and beef["details"]["boosts"] == 30  # link page skipped
+    assert frog["website"] == "" and frog["socials"] == {"x": "https://x.com/frog", "telegram": "https://t.me/frog"}
+
+
+def test_token_without_website_qualifies_for_a_dm(client, monkeypatch):
+    monkeypatch.setattr(discovery, "_get_json", _fake_dex)
+    monkeypatch.setattr(research, "fetch", fake_fetch)
+    db = SessionLocal()
+    summary = pipeline.run_autopilot(db, sources=["dexscreener"])
+    db.close()
+    assert summary["added"] == 2 and summary["to_dm"] >= 1
+    frog = next(lead for lead in client.get("/api/leads").json()["leads"] if lead["company"] == "Frog ($FROG)")
+    assert frog["status"] == "qualified" and frog["details"]["type"] == "token"
+    dm = client.post(f"/api/leads/{frog['id']}/dm").json()["text"]
+    assert "website" in dm
+
+
+REMOTEOK = [{"legal": "link back"},
+            {"company": "Chainly", "position": "Solidity Developer (Contract)", "tags": ["web3", "solidity"],
+             "description": "<p>Build our DeFi vaults. Write to hire@chainly.xyz</p>", "url": "https://remoteok.com/j/1",
+             "apply_url": "https://remoteok.com/apply/1", "salary_min": 90000, "salary_max": 120000},
+            {"company": "BigBank", "position": "Senior Java Engineer", "tags": ["java"], "description": "Full-time",
+             "url": "https://remoteok.com/j/2"},
+            {"company": "ShopCo", "position": "React Developer", "tags": ["react"], "description": "Full time role",
+             "url": "https://remoteok.com/j/3"}]
+REMOTIVE = {"jobs": [{"company_name": "Lumen", "title": "Freelance Next.js developer", "url": "https://remotive.com/j/9",
+                      "job_type": "freelance", "tags": ["react", "next.js"], "description": "Landing page work"}]}
+WWR = """<?xml version="1.0"?><rss><channel><item><title>Nova Labs: Smart Contract Engineer</title>
+<link>https://weworkremotely.com/jobs/7</link><region>Anywhere</region><type>Full-Time</type>
+<description>&lt;strong&gt;URL:&lt;/strong&gt; &lt;a href="https://novalabs.io"&gt;novalabs.io&lt;/a&gt; Solidity, DeFi on Ethereum
+</description></item></channel></rss>"""
+
+
+def _fake_jobs(monkeypatch):
+    monkeypatch.setattr(discovery, "_get_json", lambda url, params=None: REMOTEOK if "remoteok" in url else REMOTIVE)
+    monkeypatch.setattr(discovery, "_get_text", lambda url: WWR)
+
+
+def test_job_boards_keep_contract_and_web3_work(monkeypatch):
+    _fake_jobs(monkeypatch)
+    words = discovery.keyword_list("solidity, react, next.js, smart contract, java")
+    items, stats = discovery.job_boards(words)
+    names = [c["company"] for c in items]
+    # Full-time non-crypto jobs are skipped; "smart contract" is not a contract job.
+    assert "BigBank" not in names and "ShopCo" not in names
+    assert set(names) == {"Chainly", "Lumen", "Nova Labs"}
+    chainly = next(c for c in items if c["company"] == "Chainly")
+    assert chainly["email"] == "hire@chainly.xyz" and chainly["details"]["contract"]
+    assert chainly["details"]["apply_url"] == "https://remoteok.com/apply/1"
+    nova = next(c for c in items if c["company"] == "Nova Labs")
+    assert nova["website"] == "https://novalabs.io" and not nova["details"]["contract"] and nova["details"]["web3"]
+    assert stats == {"Remote OK": 1, "Remotive": 1, "We Work Remotely": 1}
+    everything, _ = discovery.job_boards(words, include_fulltime=True)
+    assert {"BigBank", "ShopCo"} <= {c["company"] for c in everything}
+
+
+def test_job_leads_get_an_application_draft(client, monkeypatch):
+    _fake_jobs(monkeypatch)
+    monkeypatch.setattr(research, "fetch", fake_fetch)
+    client.put("/api/settings", json={"autopilot.job_keywords": "solidity, react, next.js, defi"})
+    db = SessionLocal()
+    summary = pipeline.run_autopilot(db, sources=["job_boards"])
+    db.close()
+    assert summary["added"] == 3 and summary["sources"]["job_boards"]["boards"]["Remotive"] == 1
+    leads = {lead["company"]: lead for lead in client.get("/api/leads").json()["leads"]}
+    lumen = leads["Lumen"]
+    assert lumen["status"] == "qualified" and lumen["details"]["board"] == "Remotive"
+    assert summary["to_apply"] >= 1
+    letter = client.post(f"/api/leads/{lumen['id']}/dm?channel=apply").json()["text"]
+    assert "Freelance Next.js developer" in letter and "milestone" in letter
+    # A job with an email gets a first email waiting for approval, like any lead.
+    assert any(a["kind"] == "message" for a in client.get("/api/approvals").json())
+    db = SessionLocal()
+    assert pipeline.run_autopilot(db, sources=["job_boards"])["added"] == 0
+    db.close()
+
+
+def test_sources_interleave_so_one_cannot_fill_the_limit():
+    a = [{"n": f"a{i}"} for i in range(5)]
+    b = [{"n": "b0"}]
+    assert [x["n"] for x in pipeline._round_robin([a, b])][:3] == ["a0", "b0", "a1"]
+
+
+def test_find_everything_and_new_settings(client):
+    r = client.put("/api/settings", json={"autopilot.sources": ["dexscreener", "job_boards", "bogus"],
+                                          "local.auto_categories": ["cafes", "nope"]}).json()["values"]
+    assert r["autopilot.sources"] == ["dexscreener", "job_boards"] and r["local.auto_categories"] == ["cafes"]
+    assert client.put("/api/settings", json={"autopilot.runs_per_day": 3}).status_code == 400
+    keys = [s["key"] for s in client.get("/api/autopilot").json()["sources"]]
+    assert {"dexscreener", "job_boards", "maps"} <= set(keys)

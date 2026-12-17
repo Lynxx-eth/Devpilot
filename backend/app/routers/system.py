@@ -14,7 +14,7 @@ from ..security import require_owner
 from ..serialize import row
 from ..services import ai, gmail, notify
 from ..services import backup as backups
-from ..services import discovery
+from ..services import discovery, pipeline
 from ..services import settings_store as ss
 from ..services.policy import INTENTS
 
@@ -166,7 +166,7 @@ def get_settings_api(db: Session = Depends(get_db)):
 
 
 LOCKED = {"outreach.require_approval", "gmail.address", "gmail.last_sync", "gmail.refresh_token",
-          "autopilot.last_run"}
+          "autopilot.last_run", "local.cursor"}
 
 
 @router.put("/settings", dependencies=owner_only)
@@ -187,7 +187,18 @@ def put_settings(values: dict, db: Session = Depends(get_db)):
         if k == "replies.allowed_intents":
             v = [i for i in (v or []) if i in INTENTS]
         if k == "autopilot.sources":
-            v = [s for s in (v or []) if s in ("defillama", "hn_hiring", "show_hn", "maps")]
+            v = [s for s in (v or []) if s in pipeline.ALL_SOURCES]
+        if k == "local.auto_categories":
+            v = [c for c in (v or []) if c in discovery.LOCAL_CATEGORIES]
+        if k == "local.auto_areas":
+            v = v.splitlines() if isinstance(v, str) else (v or [])
+            v = [str(a).strip()[:200] for a in v if str(a).strip()][:20]
+        if k == "local.per_run":
+            v = max(1, min(4, int(v)))
+        if k == "autopilot.runs_per_day" and v not in (1, 2, 4):
+            raise HTTPException(400, "Autopilot can run 1, 2 or 4 times a day")
+        if k == "autopilot.dex_min_liquidity":
+            v = max(0, int(v))
         if k == "local.category" and v not in discovery.LOCAL_CATEGORIES:
             raise HTTPException(400, "Unknown business type")
         if k == "local.radius_km":
