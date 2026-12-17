@@ -1,0 +1,66 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: devpilot }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install -r backend/requirements.txt
+      - name: Tests on SQLite
+        working-directory: backend
+        run: python -m pytest -q
+      - name: App starts on PostgreSQL
+        working-directory: backend
+        env:
+          DEVPILOT_DATABASE_URL: postgres://postgres:test@localhost:5432/devpilot
+          DEVPILOT_RUN_SCHEDULER: "false"
+        run: |
+          python -c "
+          from fastapi.testclient import TestClient
+          from app.main import app
+          with TestClient(app) as c:
+              h = {'x-devpilot': '1'}
+              assert c.get('/api/health').json()['database'] == 'ok'
+              assert c.post('/api/auth/setup', json={'name': 'Owner', 'password': 'correct horse battery'}, headers=h).status_code == 200
+              assert c.post('/api/leads', json={'company': 'Acme'}, headers=h).status_code == 200
+              assert c.get('/api/dashboard').status_code == 200
+              assert c.get('/api/analytics').status_code == 200
+              print('PostgreSQL OK')
+          "
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: npm ci
+        working-directory: frontend
+      - run: npx tsc --noEmit
+        working-directory: frontend
+      - run: npm run build
+        working-directory: frontend
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the deploy image
+        run: docker build -t devpilot .
+      - name: Container starts and answers health checks
+        run: |
+          docker run -d --name dp -p 3000:3000 -e DEVPILOT_SECRET_KEY=ci-secret-ci-secret-ci-secret-123 devpilot
+          for i in $(seq 1 60); do curl -fs localhost:3000/api/health && exit 0; sleep 2; done
+          docker logs dp; exit 1
