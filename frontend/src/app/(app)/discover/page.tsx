@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { ArrowRight, Radar, Rocket } from "lucide-react";
+import { ArrowRight, MapPin, Radar, Rocket } from "lucide-react";
 import { ActionButton } from "@/components/motion/controls";
 import { CheckBox, NumberPop, Reveal, Shimmer, Skeleton } from "@/components/motion/effects";
 import { useToast } from "@/components/motion/toast";
-import { Badge, Card, CardHead, Field, Input, PageHeader, Textarea, Toggle } from "@/components/ui";
+import { Badge, Card, CardHead, Field, Input, PageHeader, Select, Textarea, Toggle } from "@/components/ui";
 import { post, put } from "@/lib/api";
 import { ago } from "@/lib/format";
 import type { AutopilotRun, AutopilotStatus } from "@/lib/types";
@@ -32,10 +32,11 @@ function RunSummary({ run }: { run: AutopilotRun }) {
     { label: "Qualified", value: run.qualified ?? 0 },
     { label: "Emails drafted", value: run.drafted ?? 0 },
     { label: "To DM on X/Telegram", value: run.to_dm ?? 0 },
+    { label: "To call or text", value: run.to_call ?? 0 },
   ];
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         {stats.map((s) => (
           <div key={s.label} className="rounded-lg border border-line-soft bg-raised/60 p-3">
             <p className="text-xs text-muted">{s.label}</p>
@@ -45,7 +46,8 @@ function RunSummary({ run }: { run: AutopilotRun }) {
       </div>
       <ul className="space-y-1 text-xs text-muted">
         {Object.entries(run.sources ?? {}).map(([k, v]) => (
-          <li key={k}>{k}: {v.error ? <span className="text-stop">{v.error}</span> : `${v.found} candidates found`}</li>
+          <li key={k}>{k}: {v.error ? <span className="text-stop">{v.error}</span> : `${v.found} candidates found`}
+            {v.no_website !== undefined && !v.error && `, ${v.no_website} with no website (via ${v.provider === "google" ? "Google Maps" : "OpenStreetMap"})`}</li>
         ))}
         {run.failed_research ? <li>{run.failed_research} websites couldn&apos;t be opened.</li> : null}
         {run.stopped_early && <li className="text-amber">{run.stopped_early}</li>}
@@ -56,6 +58,59 @@ function RunSummary({ run }: { run: AutopilotRun }) {
         <Link href="/leads" className="nudge-link inline-flex items-center gap-1 text-sm text-signal">See all leads <ArrowRight size={14} /></Link>
       </div>
     </div>
+  );
+}
+
+function LocalSearch({ local, running, onStarted }: { local: AutopilotStatus["local"]; running: boolean; onStarted: () => void }) {
+  const [f, setF] = useState({ category: local.category, area: local.area, radius_km: String(local.radius_km) });
+  const [key, setKey] = useState("");
+  const [keySet, setKeySet] = useState(local.google_key_set);
+  const toast = useToast();
+  return (
+    <Card>
+      <div className="px-5 pt-4">
+        <CardHead title="Local businesses on the map"
+          explain="Restaurants, real estate agents, salons and more near a place you choose. Businesses with no website come first: they're the easiest first gigs." />
+      </div>
+      <div className="space-y-4 px-5 pb-5">
+        <div className="grid gap-3 sm:grid-cols-[1fr_1.4fr_6rem]">
+          <Field label="Business type">
+            <Select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>
+              {local.categories.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+            </Select>
+          </Field>
+          <Field label="Area" hint="Neighbourhood, city, country.">
+            <Input value={f.area} onChange={(e) => setF({ ...f, area: e.target.value })} placeholder="Lekki, Lagos, Nigeria" />
+          </Field>
+          <Field label="Radius (km)">
+            <Input type="number" value={f.radius_km} onChange={(e) => setF({ ...f, radius_km: e.target.value })} />
+          </Field>
+        </div>
+        <ActionButton label="Search this area" working="Starting" done="Searching" icon={<MapPin size={15} />}
+          disabled={running || f.area.trim().length < 2}
+          onAction={async () => {
+            await post("/autopilot/local", { category: f.category, area: f.area, radius_km: Number(f.radius_km) || 5 });
+            toast("Searching the map. Results appear under Last run in a minute or two.");
+            onStarted();
+          }} />
+        <div className="rounded-lg border border-line-soft bg-raised/50 p-3 text-[13px]">
+          <p className="flex items-center gap-2 font-medium text-ink">
+            Data source: {keySet ? <Badge tone="go">Google Maps</Badge> : <Badge tone="muted">OpenStreetMap (free)</Badge>}
+          </p>
+          <p className="mt-1 text-muted">
+            OpenStreetMap is free but misses some businesses and phone numbers. A Google Places API key gives full Google Maps
+            data with ratings and review counts. Google needs a billing account and includes a free monthly allowance.
+          </p>
+          <div className="mt-2 flex items-end gap-2">
+            <Field label="Google Places API key (optional)" className="flex-1">
+              <Input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={keySet ? "Saved. Type to replace it" : "Not set"} />
+            </Field>
+            <ActionButton label="Save key" working="Saving" done="Saved" variant="secondary" size="sm" disabled={!key}
+              onAction={async () => { await put("/settings", { "google.places_key": key }); setKey(""); setKeySet(true); }} />
+          </div>
+        </div>
+      </div>
+    </Card>
   );
 }
 
@@ -101,6 +156,7 @@ export default function DiscoverPage() {
 
       <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr]">
         <div className="space-y-5">
+          {data?.local && <LocalSearch local={data.local} running={running} onStarted={reload} />}
           <Card>
             <div className="px-5 pt-4"><CardHead title="Run it now" explain="Uses the sources ticked on the right. Paste extra websites here, for example from X searches like 'join the waitlist'." /></div>
             <div className="space-y-4 px-5 pb-5">

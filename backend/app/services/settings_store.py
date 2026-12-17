@@ -39,6 +39,10 @@ DEFAULTS: dict[str, Any] = {
     "autopilot.showhn_queries": "waitlist, early access, coming soon",
     "autopilot.auto_draft": True,
     "autopilot.last_run": None,
+    # Local businesses from maps (OpenStreetMap is free; Google Places is used when a key is saved)
+    "local.category": "restaurants",
+    "local.area": "",
+    "local.radius_km": 5,
     # Notifications
     "notify.telegram_enabled": False,
     "notify.telegram_chat_id": "",
@@ -49,7 +53,8 @@ DEFAULTS: dict[str, Any] = {
     "gmail.last_sync": None,
 }
 
-SECRET_KEYS = {"ai.openai_key", "ai.gemini_key", "notify.telegram_token", "gmail.client_secret", "gmail.refresh_token"}
+SECRET_KEYS = {"ai.openai_key", "ai.gemini_key", "notify.telegram_token", "gmail.client_secret", "gmail.refresh_token",
+               "google.places_key"}
 
 
 def get(db: Session, key: str, default: Any = None) -> Any:

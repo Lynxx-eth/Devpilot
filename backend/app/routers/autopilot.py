@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from ..db import get_db
 from ..models import Lead
 from ..security import require_owner
-from ..services import pipeline
+from ..services import discovery, pipeline
 from ..services import settings_store as ss
 
 router = APIRouter(prefix="/api/autopilot", tags=["autopilot"], dependencies=[Depends(require_owner)])
@@ -18,7 +18,15 @@ SOURCES = {
                   "explain": "This month's 'Who is hiring' posts that match your keywords. They already have budget."},
     "show_hn": {"label": "New launches with a waitlist (Show HN)",
                 "explain": "Recent launch posts that mention a waitlist or early access: pre-launch products."},
+    "maps": {"label": "Local businesses (maps)",
+             "explain": "Your saved local search: businesses with no website or a weak one, with phone numbers."},
 }
+
+
+class LocalIn(BaseModel):
+    category: str
+    area: str = Field(min_length=2, max_length=200)
+    radius_km: float = Field(default=5, ge=1, le=30)
 
 
 class RunIn(BaseModel):
@@ -34,7 +42,28 @@ def status(db: Session = Depends(get_db)):
         "last_run": ss.get(db, "autopilot.last_run"),
         "sources": [{"key": k, **v, "leads": found.get(k, 0)} for k, v in SOURCES.items()],
         "pasted_leads": found.get("url", 0),
+        "local": {
+            "categories": [{"key": k, "label": v[0]} for k, v in discovery.LOCAL_CATEGORIES.items()],
+            "category": ss.get(db, "local.category"),
+            "area": ss.get(db, "local.area"),
+            "radius_km": ss.get(db, "local.radius_km"),
+            "google_key_set": bool(ss.get(db, "google.places_key")),
+        },
     }
+
+
+@router.post("/local")
+def run_local(data: LocalIn, db: Session = Depends(get_db)):
+    """Save the local search and run it now."""
+    if data.category not in discovery.LOCAL_CATEGORIES:
+        raise HTTPException(400, "Unknown business type")
+    ss.put(db, "local.category", data.category)
+    ss.put(db, "local.area", data.area.strip())
+    ss.put(db, "local.radius_km", data.radius_km)
+    db.commit()
+    if not pipeline.run_in_background("", ["maps"]):
+        raise HTTPException(409, "Autopilot is already running. Wait for it to finish")
+    return {"started": True}
 
 
 @router.post("/run")

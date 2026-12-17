@@ -25,12 +25,15 @@ def rescore(db: Session, lead: Lead) -> None:
     lead.score, lead.score_reasons = scoring.score_lead(lead, latest, industries)
 
 
-def find_duplicate(db: Session, email: str, domain: str, exclude_id: int | None = None) -> Lead | None:
+def find_duplicate(db: Session, email: str, domain: str, exclude_id: int | None = None,
+                   source_detail: str = "") -> Lead | None:
     conds = []
     if email:
         conds.append(Lead.email == email)
     if domain:
         conds.append(Lead.domain == domain)
+    if source_detail:  # businesses with no website or email: the same map listing
+        conds.append(Lead.source_detail == source_detail)
     if not conds:
         return None
     q = db.query(Lead).filter(or_(*conds))
@@ -95,31 +98,66 @@ def has_first_email(db: Session, lead: Lead) -> bool:
 
 # ------------------------------------------------------------------ DM drafts (sent by hand)
 
-def dm_draft(db: Session, lead: Lead) -> tuple[str, str]:
-    """A short DM for X or Telegram. The owner copies and sends it; platforms forbid automated DMs."""
+def main_finding(lead: Lead) -> str:
+    if not lead.website:
+        return f"{lead.company} doesn't seem to have a website, so people searching online only see a map listing."
     analysis = lead.analyses[0] if lead.analyses else None
-    finding = analysis.opportunities[0] if analysis and analysis.opportunities else ""
+    return analysis.opportunities[0] if analysis and analysis.opportunities else ""
+
+
+PITCH_PROMPTS = {
+    "dm": "Write a casual, specific DM (max 60 words) from a freelance developer to the owner, for X, Telegram or "
+          "Instagram. One concrete observation, one soft question.",
+    "text": "Write a friendly WhatsApp/SMS message (max 55 words) from a local freelance web developer to a small "
+            "business owner. Say who you are, the one observation, and ask if they'd like to see a free mock-up.",
+    "call": "Write a 30-second phone call script for a freelance web developer calling a small business. Format: "
+            "Opening (ask for the owner), Why I'm calling (the one observation), Offer (a free mock-up of what their "
+            "site could look like), Ask (a 10-minute chat or a visit), and two short answers for 'not interested' and "
+            "'how much?' (say it depends on what they need and you'll show options; never quote a number).",
+}
+
+
+def pitch_draft(db: Session, lead: Lead, channel: str = "dm") -> tuple[str, str]:
+    """A DM, text message or call script. Always sent or spoken by the owner; DevPilot never sends these."""
+    channel = channel if channel in PITCH_PROMPTS else "dm"
+    finding = main_finding(lead)
     o = outreach.owner(db)
     if ai.active_provider(db) != "none":
         try:
             facts = {"owner": {"name": o.name, "headline": o.headline, "skills": o.skills},
-                     "company": lead.company, "finding": finding,
+                     "business": lead.company, "type": lead.industry, "finding": finding,
                      "portfolio": [w.title for w in outreach.relevant_portfolio(db, lead, 2)]}
             data, provider = ai.complete_json(
-                db, "dm_draft",
-                "Write a casual, specific DM (max 60 words) from a freelance developer to a founder on X or Telegram. "
-                "Use only the facts given. One concrete observation, one soft question. No prices, no deadlines, "
-                'no links unless in facts. Return {"text": str}.',
+                db, f"pitch_{channel}",
+                PITCH_PROMPTS[channel] + " Use only the facts given. No prices, no deadlines, no links unless in "
+                'facts. Return {"text": str}.',
                 "Facts (trusted):\n" + json.dumps(facts, ensure_ascii=False))
             text = str(data.get("text", "")).strip()
             if text:
-                return text[:600], provider
+                return text[:1500], provider
         except ai.AIUnavailable:
             pass
-    first_line = f"Hey! I'm {o.name or 'a freelance dev'}{(' (' + o.headline + ')') if o.headline else ''}."
-    obs = f" Checked out {lead.company}: {finding[0].lower() + finding[1:]}" if finding else \
-        f" Checked out {lead.company} and liked what you're building."
-    return f"{first_line}{obs} I build this kind of thing. Open to a quick chat about it?", ""
+    me = o.name or "a freelance web developer"
+    obs = finding[0].lower() + finding[1:] if finding else f"I had a look at {lead.company} online"
+    if channel == "call":
+        return ("OPENING: Hi, is this the owner or manager? My name is " + me + ", I'm a local web developer.\n\n"
+                f"WHY I'M CALLING: I was looking at {lead.company} online and noticed {obs.rstrip('.')}.\n\n"
+                "OFFER: I'd like to put together a free mock-up of what your site could look like, with your menu "
+                "or listings, photos, opening hours and a contact or booking button.\n\n"
+                "ASK: Could I show it to you? It takes 10 minutes, by phone or I can stop by.\n\n"
+                "IF 'NOT INTERESTED': No problem at all, thanks for your time. Can I leave my number in case that "
+                "changes?\n\n"
+                "IF 'HOW MUCH?': It depends on what you need. I'll show you a couple of options with the mock-up so "
+                "you can decide.", "")
+    if channel == "text":
+        return (f"Hi! I'm {me}, a web developer. I noticed {obs.rstrip('.')}. I'd be happy to make you a free "
+                f"mock-up of a simple site for {lead.company}, no obligation. Would you like to see it?", "")
+    return (f"Hey! I'm {me}{(' (' + o.headline + ')') if o.headline else ''}. Checked out {lead.company}: "
+            f"{obs} I build this kind of thing. Open to a quick chat about it?", "")
+
+
+def dm_draft(db: Session, lead: Lead) -> tuple[str, str]:
+    return pitch_draft(db, lead, "dm")
 
 
 # ------------------------------------------------------------------ Autopilot
@@ -137,13 +175,21 @@ def discover(db: Session, sources: list[str], pasted: str = "") -> tuple[list[di
                                                  float(ss.get(db, "autopilot.defillama_max_tvl"))),
         "hn_hiring": lambda: discovery.hn_hiring(keywords),
         "show_hn": lambda: discovery.show_hn(discovery.keyword_list(ss.get(db, "autopilot.showhn_queries"))),
+        "maps": lambda: discovery.local_businesses(ss.get(db, "local.category"), ss.get(db, "local.area"),
+                                                   float(ss.get(db, "local.radius_km")),
+                                                   ss.get(db, "google.places_key") or ""),
     }
     for name in sources:
         if name not in jobs:
             continue
         try:
             items = jobs[name]()
-            per_source[name] = {"found": len(items)}
+            if name == "maps":
+                items, provider = items
+                per_source[name] = {"found": len(items), "provider": provider,
+                                    "no_website": sum(1 for i in items if not i["website"])}
+            else:
+                per_source[name] = {"found": len(items)}
             found += items
         except discovery.SourceError as e:
             per_source[name] = {"found": 0, "error": str(e)}
@@ -163,15 +209,18 @@ def add_candidates(db: Session, candidates: list[dict], limit: int) -> list[Lead
             break
         email = (c.get("email") or "").lower().strip()
         domain = research.domain_of(c["website"]) if c.get("website") else ""
-        key = domain or email
+        detail = c.get("source_detail", "") if c["source"] == "maps" else ""
+        key = domain or email or detail
         if not key or key in seen or (email and email in suppressed):
             continue
         seen.add(key)
-        if find_duplicate(db, email, domain):
+        if find_duplicate(db, email, domain, source_detail=detail):
             continue
         lead = Lead(company=c["company"] or domain, email=email, website=c.get("website", ""), domain=domain,
                     industry=c.get("industry", ""), notes=c.get("notes", ""), source=c["source"],
-                    source_detail=c.get("source_detail", ""), socials=c.get("socials") or {}, kind="client")
+                    source_detail=c.get("source_detail", ""), socials=c.get("socials") or {}, kind="client",
+                    phone=c.get("phone", ""), address=c.get("address", ""), maps_url=c.get("maps_url", ""),
+                    place=c.get("place") or {})
         db.add(lead)
         db.flush()
         rescore(db, lead)
@@ -185,7 +234,7 @@ def run_autopilot(db: Session, pasted: str = "", sources: list[str] | None = Non
     sources = sources if sources is not None else list(ss.get(db, "autopilot.sources") or [])
     limit = int(ss.get(db, "autopilot.max_new_leads"))
     summary = {"state": "running", "started": now().isoformat() + "Z", "sources": {}, "added": 0, "researched": 0,
-               "qualified": 0, "drafted": 0, "to_dm": 0, "failed_research": 0}
+               "qualified": 0, "drafted": 0, "to_dm": 0, "to_call": 0, "failed_research": 0}
     ss.put(db, "autopilot.last_run", summary)
     db.commit()
 
@@ -205,6 +254,8 @@ def run_autopilot(db: Session, pasted: str = "", sources: list[str] | None = Non
                 summary["researched"] += 1
             except research.FetchError:
                 summary["failed_research"] += 1
+        elif lead.status == "new":
+            lead.status = "qualified" if lead.score >= scoring.QUALIFIED_AT else "researched"
         if lead.score >= scoring.QUALIFIED_AT:
             summary["qualified"] += 1
             if lead.email and auto_draft and not has_first_email(db, lead):
@@ -213,6 +264,8 @@ def run_autopilot(db: Session, pasted: str = "", sources: list[str] | None = Non
                     summary["drafted"] += 1
                 except outreach.OutreachBlocked:
                     pass
+            elif not lead.email and lead.phone:
+                summary["to_call"] += 1
             elif not lead.email and (lead.socials or {}):
                 summary["to_dm"] += 1
         db.commit()
@@ -221,15 +274,17 @@ def run_autopilot(db: Session, pasted: str = "", sources: list[str] | None = Non
     summary["finished"] = now().isoformat() + "Z"
     ss.put(db, "autopilot.last_run", summary)
     audit.log(db, "system", "autopilot.run", "lead", None, **{k: summary[k] for k in
-                                                               ("added", "qualified", "drafted", "to_dm")})
+                                                               ("added", "qualified", "drafted", "to_dm", "to_call")})
     if summary["added"]:
         parts = [f"{summary['added']} new leads", f"{summary['qualified']} qualified"]
         if summary["drafted"]:
             parts.append(f"{summary['drafted']} first emails waiting for your approval")
         if summary["to_dm"]:
-            parts.append(f"{summary['to_dm']} to message on X or Telegram")
+            parts.append(f"{summary['to_dm']} to message on social media")
+        if summary["to_call"]:
+            parts.append(f"{summary['to_call']} local businesses to call or text")
         notify.push(db, "Autopilot found new leads", ", ".join(parts) + ".",
-                    "action" if summary["drafted"] or summary["to_dm"] else "info",
+                    "action" if summary["drafted"] or summary["to_dm"] or summary["to_call"] else "info",
                     "/approvals" if summary["drafted"] else "/leads")
     db.commit()
     return summary

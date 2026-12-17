@@ -123,3 +123,79 @@ def test_missing_columns_are_added():
     db = SessionLocal()
     assert db.query(Lead).count() >= 0
     db.close()
+
+
+# ------------------------------------------------------------------ local businesses (maps)
+
+OSM_RESPONSE = {"elements": [
+    {"type": "node", "id": 1, "tags": {"name": "Mama Put Kitchen", "amenity": "restaurant", "phone": "+234 801 234 5678",
+                                       "addr:street": "Admiralty Way", "addr:city": "Lagos"}},
+    {"type": "node", "id": 2, "tags": {"name": "Grill House", "amenity": "restaurant", "website": "grillhouse.ng"}},
+    {"type": "way", "id": 3, "tags": {"name": "Big Chain Burger", "brand:wikidata": "Q1", "amenity": "fast_food"}},
+    {"type": "node", "id": 4, "tags": {"amenity": "restaurant"}},
+]}
+
+
+def _fake_osm(monkeypatch):
+    monkeypatch.setattr(discovery, "_get_json", lambda url, params=None: [{"lat": "6.44", "lon": "3.47"}])
+    monkeypatch.setattr(discovery, "_post_form", lambda url, data: OSM_RESPONSE)
+
+
+def test_osm_finds_businesses_without_websites_first(monkeypatch):
+    _fake_osm(monkeypatch)
+    items, provider = discovery.local_businesses("restaurants", "Lekki, Lagos", 5)
+    assert provider == "osm"
+    assert [i["company"] for i in items] == ["Mama Put Kitchen", "Grill House"]  # chain and nameless skipped
+    first = items[0]
+    assert first["website"] == "" and first["phone"] == "+234 801 234 5678"
+    assert first["address"] == "Admiralty Way, Lagos" and "google.com/maps" in first["maps_url"]
+
+
+def test_google_places_used_when_key_saved(monkeypatch):
+    class Resp:
+        status_code = 200
+
+        def json(self):
+            return {"places": [
+                {"id": "a", "displayName": {"text": "Sunset Realty"}, "internationalPhoneNumber": "+1 512-555-0100",
+                 "rating": 4.6, "userRatingCount": 87, "googleMapsUri": "https://maps.google.com/?cid=1",
+                 "businessStatus": "OPERATIONAL"},
+                {"id": "b", "displayName": {"text": "Closed Homes"}, "businessStatus": "CLOSED_PERMANENTLY"},
+            ]}
+
+    sent = {}
+    monkeypatch.setattr(discovery.httpx, "post", lambda url, json, timeout, headers: sent.update(headers) or Resp())
+    items, provider = discovery.local_businesses("real_estate", "Austin, TX", 5, google_key="g-key")
+    assert provider == "google" and sent["X-Goog-Api-Key"] == "g-key"
+    assert len(items) == 1 and items[0]["place"]["reviews"] == 87
+
+
+def test_local_search_scores_and_suggests_calls(client, monkeypatch):
+    _fake_osm(monkeypatch)
+    monkeypatch.setattr(research, "fetch", fake_fetch)
+    client.put("/api/settings", json={"local.area": "Lekki, Lagos", "local.category": "restaurants"})
+    db = SessionLocal()
+    summary = pipeline.run_autopilot(db, sources=["maps"])
+    db.close()
+    assert summary["sources"]["maps"]["no_website"] == 1
+    leads = {lead["company"]: lead for lead in client.get("/api/leads").json()["leads"]}
+    mama = leads["Mama Put Kitchen"]
+    assert mama["status"] == "qualified" and mama["phone"].startswith("+234")
+    assert any("No website" in r["reason"] for r in mama["score_reasons"])
+    assert summary["to_call"] >= 1
+    # The same map listing is not added twice.
+    db = SessionLocal()
+    assert pipeline.run_autopilot(db, sources=["maps"])["added"] == 0
+    db.close()
+    # Call script and text message are drafted for you to use yourself.
+    call = client.post(f"/api/leads/{mama['id']}/dm?channel=call").json()
+    assert "OPENING" in call["text"] and "Mama Put Kitchen" in call["text"]
+    text = client.post(f"/api/leads/{mama['id']}/dm?channel=text").json()
+    assert "mock-up" in text["text"] and text["phone"].startswith("+234")
+
+
+def test_local_search_needs_an_area(client):
+    db = SessionLocal()
+    summary = pipeline.run_autopilot(db, sources=["maps"])
+    db.close()
+    assert "area" in summary["sources"]["maps"]["error"]

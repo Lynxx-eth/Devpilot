@@ -15,8 +15,10 @@ def score_lead(lead: Lead, analysis: LeadAnalysis | None, portfolio_industries: 
     socials = lead.socials or {}
     if lead.email:
         add(15, "Has a direct contact email")
-    elif socials.get("x") or socials.get("telegram"):
-        add(10, "No email, but reachable by X or Telegram DM")
+    elif lead.phone:
+        add(10, "No email, but has a phone number to call or message")
+    elif socials.get("x") or socials.get("telegram") or socials.get("instagram") or socials.get("facebook"):
+        add(10, "No email, but reachable by social media DM")
     else:
         add(0, "No contact email yet. Add one before outreach")
 
@@ -27,6 +29,16 @@ def score_lead(lead: Lead, analysis: LeadAnalysis | None, portfolio_industries: 
         add(20, "Publicly hiring developers right now, so budget exists")
     elif lead.source == "defillama":
         add(5, "Newly listed crypto project")
+
+    place = lead.place or {}
+    if lead.source == "maps":
+        if not lead.website:
+            add(40, "No website: customers searching online only find a map pin")
+        reviews = place.get("reviews") or 0
+        if reviews >= 50:
+            add(15, f"Busy business ({reviews} Google reviews): can afford a site and loses customers without one")
+        elif reviews >= 10:
+            add(5, f"Established ({reviews} Google reviews)")
 
     ind = (lead.industry or "").strip().lower()
     if ind and ind in portfolio_industries:
@@ -61,7 +73,7 @@ def score_lead(lead: Lead, analysis: LeadAnalysis | None, portfolio_industries: 
                 add(5, "No docs page")
     elif analysis and analysis.error:
         add(0, f"Website check failed: {analysis.error}")
-    else:
+    elif lead.website:
         add(0, "Not researched yet")
 
     total = max(0, min(100, sum(r["points"] for r in reasons)))

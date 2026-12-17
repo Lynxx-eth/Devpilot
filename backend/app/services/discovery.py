@@ -5,11 +5,13 @@ Sources (all free, public APIs intended for programmatic use):
 - hn_hiring: the monthly Hacker News "Who is hiring?" thread, filtered by your keywords (hn.algolia.com)
 - show_hn: recent Show HN launches mentioning a waitlist / early access (hn.algolia.com)
 - url list: website addresses you paste in
+- maps: local businesses from OpenStreetMap (free) or the Google Places API (your own key)
 """
 from __future__ import annotations
 
 import re
 import time
+from urllib.parse import quote_plus
 
 import httpx
 from bs4 import BeautifulSoup
@@ -181,3 +183,129 @@ def url_list(raw: str, limit: int = 200) -> list[dict]:
         out.append({"company": dom, "website": normalize_url(token), "email": "", "industry": "", "notes": "",
                     "source": "url", "source_detail": "Pasted list", "socials": {}})
     return out[:limit]
+
+
+# ------------------------------------------------------------------ local businesses (maps)
+
+# key -> (label, OpenStreetMap tag filters, Google search words)
+LOCAL_CATEGORIES: dict[str, tuple[str, list[str], str]] = {
+    "restaurants": ("Restaurants", ['["amenity"~"^(restaurant|fast_food)$"]'], "restaurants"),
+    "cafes": ("Cafés and bakeries", ['["amenity"="cafe"]', '["shop"="bakery"]'], "cafes"),
+    "bars": ("Bars and lounges", ['["amenity"~"^(bar|pub|nightclub)$"]'], "bars and lounges"),
+    "real_estate": ("Real estate agents", ['["office"="estate_agent"]', '["shop"="estate_agent"]'], "real estate agents"),
+    "salons": ("Hair and beauty salons", ['["shop"~"^(hairdresser|beauty|cosmetics)$"]'], "hair and beauty salons"),
+    "dentists": ("Dentists and clinics", ['["amenity"~"^(dentist|clinic|doctors)$"]'], "dentists and clinics"),
+    "gyms": ("Gyms and fitness", ['["leisure"="fitness_centre"]'], "gyms"),
+    "hotels": ("Hotels and guest houses", ['["tourism"~"^(hotel|guest_house|hostel)$"]'], "hotels"),
+    "auto": ("Car repair and dealers", ['["shop"~"^(car_repair|car|tyres)$"]'], "car repair shops"),
+    "trades": ("Plumbers, electricians, builders", ['["craft"~"^(plumber|electrician|builder|carpenter|painter)$"]'],
+               "plumbers and electricians"),
+}
+
+
+def _post_form(url: str, data: dict):
+    try:
+        r = httpx.post(url, data=data, headers={"User-Agent": UA}, timeout=90)
+        r.raise_for_status()
+        return r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise SourceError(f"{url.split('/')[2]} didn't answer ({e.__class__.__name__}). Try a smaller area") from e
+
+
+def geocode(area: str) -> tuple[float, float]:
+    """Turn 'Austin, TX' into coordinates with OpenStreetMap's free geocoder (1 request per search)."""
+    data = _get_json("https://nominatim.openstreetmap.org/search", {"q": area, "format": "json", "limit": 1})
+    if not data:
+        raise SourceError(f"Couldn't find '{area}' on the map. Try 'neighbourhood, city, country'")
+    return float(data[0]["lat"]), float(data[0]["lon"])
+
+
+def _address(tags: dict) -> str:
+    parts = [" ".join(p for p in (tags.get("addr:housenumber", ""), tags.get("addr:street", "")) if p),
+             tags.get("addr:suburb", ""), tags.get("addr:city", "")]
+    return ", ".join(p for p in parts if p)[:300]
+
+
+def osm_businesses(category: str, area: str, radius_km: float = 5, limit: int = 300) -> list[dict]:
+    label, filters, _ = LOCAL_CATEGORIES[category]
+    lat, lon = geocode(area)
+    radius = int(radius_km * 1000)
+    body = "".join(f"nwr{f}[\"name\"](around:{radius},{lat},{lon});" for f in filters)
+    query = f"[out:json][timeout:60];({body});out center tags {limit};"
+    data = _post_form("https://overpass-api.de/api/interpreter", {"data": query})
+    out = []
+    for el in data.get("elements", []):
+        tags = el.get("tags") or {}
+        name = (tags.get("name") or "").strip()
+        if not name or tags.get("brand:wikidata"):  # skip chains like big franchises
+            continue
+        website = tags.get("website") or tags.get("contact:website") or tags.get("url") or ""
+        email = (tags.get("email") or tags.get("contact:email") or "").lower().split(";")[0].strip()
+        phone = (tags.get("phone") or tags.get("contact:phone") or "").split(";")[0].strip()
+        socials = {k: v for k, v in (("facebook", tags.get("contact:facebook") or tags.get("facebook")),
+                                     ("instagram", tags.get("contact:instagram") or tags.get("instagram"))) if v}
+        osm_url = f"https://www.openstreetmap.org/{el['type']}/{el['id']}"
+        out.append({
+            "company": name[:200], "website": normalize_url(website) if website else "", "email": email,
+            "industry": label, "notes": "", "source": "maps", "source_detail": osm_url, "socials": socials,
+            "phone": phone[:40], "address": _address(tags),
+            "maps_url": f"https://www.google.com/maps/search/?api=1&query={quote_plus(name + ', ' + area)}",
+            "place": {"provider": "osm", "category": label},
+        })
+    return out
+
+
+def google_businesses(key: str, category: str, area: str, limit: int = 60) -> list[dict]:
+    """Google Places API (Text Search). Needs your own API key; Google bills per request beyond its free allowance."""
+    label, _, words = LOCAL_CATEGORIES[category]
+    fields = ("places.id,places.displayName,places.formattedAddress,places.nationalPhoneNumber,"
+              "places.internationalPhoneNumber,places.websiteUri,places.rating,places.userRatingCount,"
+              "places.googleMapsUri,places.businessStatus,nextPageToken")
+    out, token = [], None
+    for _ in range(3):  # 20 results per page, max 60
+        body = {"textQuery": f"{words} in {area}", "pageSize": 20}
+        if token:
+            body["pageToken"] = token
+        try:
+            r = httpx.post("https://places.googleapis.com/v1/places:searchText", json=body, timeout=40,
+                           headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": fields})
+            data = r.json()
+        except (httpx.HTTPError, ValueError) as e:
+            raise SourceError(f"Google Places didn't answer ({e.__class__.__name__})") from e
+        if r.status_code >= 400:
+            msg = (data.get("error") or {}).get("message", "") if isinstance(data, dict) else ""
+            raise SourceError(f"Google Places refused the request: {msg[:200] or r.status_code}")
+        for p in data.get("places", []):
+            if p.get("businessStatus") not in (None, "OPERATIONAL"):
+                continue
+            name = ((p.get("displayName") or {}).get("text") or "").strip()
+            if not name:
+                continue
+            site = p.get("websiteUri") or ""
+            out.append({
+                "company": name[:200], "website": normalize_url(site) if site else "", "email": "",
+                "industry": label, "notes": "", "source": "maps",
+                "source_detail": p.get("googleMapsUri") or f"google-place:{p.get('id')}", "socials": {},
+                "phone": (p.get("internationalPhoneNumber") or p.get("nationalPhoneNumber") or "")[:40],
+                "address": (p.get("formattedAddress") or "")[:300], "maps_url": p.get("googleMapsUri") or "",
+                "place": {"provider": "google", "category": label, "rating": p.get("rating"),
+                          "reviews": p.get("userRatingCount") or 0},
+            })
+        token = data.get("nextPageToken")
+        if not token or len(out) >= limit:
+            break
+    return out[:limit]
+
+
+def local_businesses(category: str, area: str, radius_km: float, google_key: str = "") -> tuple[list[dict], str]:
+    """Returns (candidates, provider used). Businesses with no website come first: they're the best leads."""
+    if category not in LOCAL_CATEGORIES:
+        raise SourceError("Unknown business type")
+    if not (area or "").strip():
+        raise SourceError("Set a city or area first, for example 'Lekki, Lagos' or 'Austin, TX'")
+    if google_key:
+        items, provider = google_businesses(google_key, category, area), "google"
+    else:
+        items, provider = osm_businesses(category, area, radius_km), "osm"
+    items.sort(key=lambda c: (bool(c["website"]), -(c["place"].get("reviews") or 0)))
+    return items, provider

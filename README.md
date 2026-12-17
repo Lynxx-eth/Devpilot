@@ -67,6 +67,20 @@ How it works:
 - Leads with no email get a **Write a DM** button. You send DMs yourself, because X and Telegram ban automated DMs.
 - Switch on **Run every day** to run Autopilot at 07:00 UTC, with a summary sent to Notifications and Telegram.
 
+### Local businesses on the map
+
+On **Find clients, Local businesses on the map**, pick a business type and an area, for example
+"Restaurants, Lekki, Lagos".
+
+- **Data source:** OpenStreetMap is free with no key. If you save a **Google Places API key**, DevPilot uses Google Maps
+  data instead, with ratings and review counts. Google needs a billing account; check Google's pricing page for the
+  free monthly allowance.
+- **What it does with results:** businesses with **no website** come first and score highest, with a bonus for many
+  Google reviews. Those with a website get the normal site check.
+- **Reaching them:** each lead shows its phone number, address and map link. **Reach them directly** writes a
+  **call script**, a **WhatsApp or text message**, or a **social DM**, which you call or send yourself.
+- **Rules:** DevPilot never scrapes Google Maps pages; it only uses the official APIs.
+
 ## How replies stay safe
 
 The AI only **classifies** an incoming email and **drafts** a reply. Plain code in

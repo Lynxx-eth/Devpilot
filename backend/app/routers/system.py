@@ -14,6 +14,7 @@ from ..security import require_owner
 from ..serialize import row
 from ..services import ai, gmail, notify
 from ..services import backup as backups
+from ..services import discovery
 from ..services import settings_store as ss
 from ..services.policy import INTENTS
 
@@ -186,7 +187,11 @@ def put_settings(values: dict, db: Session = Depends(get_db)):
         if k == "replies.allowed_intents":
             v = [i for i in (v or []) if i in INTENTS]
         if k == "autopilot.sources":
-            v = [s for s in (v or []) if s in ("defillama", "hn_hiring", "show_hn")]
+            v = [s for s in (v or []) if s in ("defillama", "hn_hiring", "show_hn", "maps")]
+        if k == "local.category" and v not in discovery.LOCAL_CATEGORIES:
+            raise HTTPException(400, "Unknown business type")
+        if k == "local.radius_km":
+            v = max(1, min(30, int(v)))
         if k == "autopilot.max_new_leads":
             v = max(1, min(100, int(v)))
         if k == "replies.min_confidence":

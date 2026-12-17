@@ -26,9 +26,13 @@ class LeadIn(BaseModel):
     notes: str = Field(default="", max_length=5000)
     source: str = Field(default="manual", max_length=40)
     source_detail: str = Field(default="", max_length=400)
+    phone: str = Field(default="", max_length=40)
+    address: str = Field(default="", max_length=300)
 
 
 class LeadPatch(BaseModel):
+    phone: str | None = Field(default=None, max_length=40)
+    address: str | None = Field(default=None, max_length=300)
     company: str | None = None
     contact_name: str | None = None
     email: str | None = None
@@ -188,12 +192,12 @@ def research_lead(lid: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{lid}/dm")
-def dm_for_lead(lid: int, db: Session = Depends(get_db)):
-    """Draft a DM for X/Telegram. You send it yourself; DevPilot never sends DMs."""
+def dm_for_lead(lid: int, channel: str = "dm", db: Session = Depends(get_db)):
+    """Draft a DM, a text/WhatsApp message or a call script. You send or say it yourself; DevPilot never does."""
     lead = db.get(Lead, lid) or _404()
-    text, provider = pipeline.dm_draft(db, lead)
+    text, provider = pipeline.pitch_draft(db, lead, channel)
     db.commit()
-    return {"text": text, "ai_provider": provider, "socials": lead.socials or {}}
+    return {"text": text, "ai_provider": provider, "socials": lead.socials or {}, "phone": lead.phone or ""}
 
 
 @router.post("/{lid}/draft")

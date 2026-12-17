@@ -54,6 +54,7 @@ SOURCE_INTRO = {
                  "while you hire, I'd like to be useful.",
     "show_hn": "I saw {company} on Show HN and took a look at the site.",
     "defillama": "I came across {company} on DefiLlama and took a look at the site.",
+    "maps": "I came across {company} while looking at local businesses in your area.",
 }
 
 
@@ -62,6 +63,8 @@ def _template_draft(db: Session, lead: Lead, follow_up_step: int = 0) -> tuple[s
     first = (lead.contact_name or "").split(" ")[0] or "there"
     analysis = lead.analyses[0] if lead.analyses else None
     opp = (analysis.opportunities[0] if analysis and analysis.opportunities else "")
+    if not lead.website:
+        opp = f"There doesn't seem to be a website for {lead.company}, so people searching online only see a map listing."
     work = relevant_portfolio(db, lead)
     if follow_up_step:
         subject = f"Re: {lead.company}"
@@ -93,9 +96,11 @@ def _ai_draft(db: Session, lead: Lead, follow_up_step: int = 0) -> tuple[str, st
         "lead": {"company": lead.company, "contact": lead.contact_name, "industry": lead.industry,
                  "country": lead.country, "kind": lead.kind,
                  "found_via": {"hn_hiring": "their job post in Hacker News 'Who is hiring'",
-                               "show_hn": "their Show HN launch post", "defillama": "their DefiLlama listing"}
+                               "show_hn": "their Show HN launch post", "defillama": "their DefiLlama listing",
+                               "maps": "their map listing as a local business"}
                  .get(lead.source, "their website")},
-        "website_findings": (analysis.opportunities if analysis else []),
+        "website_findings": (analysis.opportunities if analysis else [])
+        or (["They have no website; people searching online only find their map listing."] if not lead.website else []),
         "follow_up_number": follow_up_step,
     }
     import json

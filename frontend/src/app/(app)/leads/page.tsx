@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AtSign, Copy, ExternalLink, FileUp, Globe, Mail, PenLine, Radar, Trash2, Trophy, UserPlus, Users,
+  AtSign, Copy, ExternalLink, FileUp, Globe, Mail, MapPin, PenLine, Phone, Radar, Trash2, Trophy, UserPlus, Users,
 } from "lucide-react";
 import { ActionButton, Button, MorphSelect, SearchInput } from "@/components/motion/controls";
 import { Reveal, Shimmer, Skeleton, confettiBurst, useDust } from "@/components/motion/effects";
@@ -19,7 +19,7 @@ import { clearQuery, useQueryParam } from "@/lib/use-query";
 const FILTERS: (LeadStatus | "")[] = ["", "new", "researched", "qualified", "contacted", "replied", "won", "lost", "opted_out"];
 
 function AddLead({ onSaved }: { onSaved: (l: Lead) => void }) {
-  const [f, setF] = useState({ company: "", contact_name: "", email: "", website: "", country: "", industry: "", kind: "client", notes: "" });
+  const [f, setF] = useState({ company: "", contact_name: "", email: "", website: "", phone: "", country: "", industry: "", kind: "client", notes: "" });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value });
   return (
     <form className="space-y-4" onSubmit={(e) => e.preventDefault()}>
@@ -28,7 +28,10 @@ function AddLead({ onSaved }: { onSaved: (l: Lead) => void }) {
         <Field label="Contact name"><Input value={f.contact_name} onChange={set("contact_name")} /></Field>
         <Field label="Email" hint="Found automatically if it's on their site."><Input type="email" value={f.email} onChange={set("email")} /></Field>
       </div>
-      <Field label="Website"><Input value={f.website} onChange={set("website")} placeholder="example.com" /></Field>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Website" hint="Leave empty if they don't have one."><Input value={f.website} onChange={set("website")} placeholder="example.com" /></Field>
+        <Field label="Phone" hint="With country code, e.g. +234…"><Input type="tel" value={f.phone} onChange={set("phone")} /></Field>
+      </div>
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Country"><Input value={f.country} onChange={set("country")} /></Field>
         <Field label="Industry"><Input value={f.industry} onChange={set("industry")} /></Field>
@@ -79,39 +82,70 @@ function ImportCsv({ onDone }: { onDone: () => void }) {
   );
 }
 
-const SOCIAL_LABEL: Record<string, string> = { x: "X", telegram: "Telegram", discord: "Discord" };
+const SOCIAL_LABEL: Record<string, string> = { x: "X", telegram: "Telegram", discord: "Discord", facebook: "Facebook", instagram: "Instagram" };
 const SOURCE_LABEL: Record<string, string> = {
   manual: "manual entry", csv: "a CSV", url: "a pasted list", defillama: "DefiLlama (new crypto project)",
-  hn_hiring: "Hacker News Who is hiring", show_hn: "a Show HN launch",
+  hn_hiring: "Hacker News Who is hiring", show_hn: "a Show HN launch", maps: "a map search",
 };
 
-function DmSection({ id, socials }: { id: number; socials: NonNullable<Lead["socials"]> }) {
-  const [text, setText] = useState("");
+type Channel = "dm" | "text" | "call";
+const CHANNELS: { key: Channel; label: string; button: string }[] = [
+  { key: "call", label: "Call script", button: "Write a call script" },
+  { key: "text", label: "WhatsApp / text", button: "Write a text message" },
+  { key: "dm", label: "Social DM", button: "Write a DM" },
+];
+
+function PitchSection({ id, socials, phone }: { id: number; socials: NonNullable<Lead["socials"]>; phone: string }) {
+  const [channel, setChannel] = useState<Channel>(phone ? "call" : "dm");
+  const [text, setText] = useState<Partial<Record<Channel, string>>>({});
   const toast = useToast();
   const links = Object.entries(socials).filter(([k, v]) => v && k !== "discord");
+  const digits = phone.replace(/[^\d+]/g, "");
+  const current = text[channel] ?? "";
   return (
     <section className="rounded-xl border border-line-soft bg-night/40 p-4">
-      <h3 className="font-semibold">Direct message</h3>
+      <h3 className="font-semibold">Reach them directly</h3>
       <p className="text-[13px] text-muted">
-        Crypto founders often answer DMs faster than email. DevPilot writes it; you send it yourself, because X and Telegram ban automated DMs.
+        For local businesses a call or WhatsApp works far better than email, and founders often answer DMs first.
+        DevPilot writes it; you call or send it yourself.
       </p>
-      {text ? (
+      <div className="mt-3 flex flex-wrap gap-1.5" role="tablist">
+        {CHANNELS.map((c) => (
+          <button key={c.key} role="tab" aria-selected={channel === c.key} onClick={() => setChannel(c.key)}
+            className={cx("rounded-full px-3 py-1 text-xs", channel === c.key ? "bg-signal/20 text-ink" : "bg-raised text-muted hover:text-ink")}>
+            {c.label}
+          </button>
+        ))}
+      </div>
+      {current ? (
         <div className="mt-3 space-y-2">
-          <Textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} />
+          <Textarea rows={channel === "call" ? 10 : 4} value={current} onChange={(e) => setText({ ...text, [channel]: e.target.value })} />
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" onClick={async () => { await navigator.clipboard.writeText(text); toast("Copied. Paste it into the DM"); }}>
+            <Button size="sm" variant="primary" onClick={async () => { await navigator.clipboard.writeText(current); toast("Copied"); }}>
               <Copy size={14} />Copy
             </Button>
-            {links.map(([k, url]) => (
-              <a key={k} href={url} target="_blank" rel="noreferrer noopener"><Button size="sm" variant="secondary">Open {SOCIAL_LABEL[k]}<ExternalLink size={12} /></Button></a>
+            {channel === "call" && phone && <a href={`tel:${digits}`}><Button size="sm" variant="secondary"><Phone size={14} />Call {phone}</Button></a>}
+            {channel === "text" && digits.startsWith("+") && (
+              <a href={`https://wa.me/${digits.slice(1)}?text=${encodeURIComponent(current)}`} target="_blank" rel="noreferrer noopener">
+                <Button size="sm" variant="secondary">Open WhatsApp<ExternalLink size={12} /></Button>
+              </a>
+            )}
+            {channel === "text" && phone && <a href={`sms:${digits}?body=${encodeURIComponent(current)}`}><Button size="sm" variant="secondary">Send as SMS</Button></a>}
+            {channel === "dm" && links.map(([k, url]) => (
+              <a key={k} href={url} target="_blank" rel="noreferrer noopener"><Button size="sm" variant="secondary">Open {SOCIAL_LABEL[k] ?? k}<ExternalLink size={12} /></Button></a>
             ))}
           </div>
         </div>
       ) : (
         <div className="mt-3">
-          <ActionButton label="Write a DM" working="Writing" done="Written" variant="secondary" size="sm" icon={<PenLine size={14} />}
-            onAction={async () => setText((await post<{ text: string }>(`/leads/${id}/dm`)).text)} />
-          {links.length === 0 && <p className="mt-2 text-xs text-faint">No X or Telegram link found yet. Check the website to look for one.</p>}
+          <ActionButton label={CHANNELS.find((c) => c.key === channel)!.button} working="Writing" done="Written" variant="secondary" size="sm"
+            icon={<PenLine size={14} />}
+            onAction={async () => {
+              const r = await post<{ text: string }>(`/leads/${id}/dm?channel=${channel}`);
+              setText((t) => ({ ...t, [channel]: r.text }));
+            }} />
+          {channel !== "dm" && !phone && <p className="mt-2 text-xs text-faint">No phone number saved for this lead. Add one with Edit, or look it up on their map listing.</p>}
+          {channel === "dm" && links.length === 0 && <p className="mt-2 text-xs text-faint">No social links found yet. Check the website to look for some.</p>}
         </div>
       )}
     </section>
@@ -164,9 +198,18 @@ function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () =>
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm text-muted">{[lead.contact_name, lead.industry, lead.country].filter(Boolean).join(", ") || "No details yet"}</p>
+          {(lead.address || lead.place?.reviews) ? (
+            <p className="mt-1 text-[13px] text-faint">
+              {lead.address}
+              {lead.place?.reviews ? `${lead.address ? ". " : ""}${lead.place.rating ?? "?"}★ from ${lead.place.reviews} Google reviews` : ""}
+            </p>
+          ) : null}
           <div className="mt-2 flex flex-wrap gap-3 text-sm">
             {lead.email && <a href={`mailto:${lead.email}`} className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><Mail size={14} />{lead.email}</a>}
             {lead.website && <a href={lead.website} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><Globe size={14} />{lead.domain}<ExternalLink size={12} /></a>}
+            {lead.phone && <a href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`} className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><Phone size={14} />{lead.phone}</a>}
+            {lead.maps_url && <a href={lead.maps_url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><MapPin size={14} />Map<ExternalLink size={12} /></a>}
+            {lead.source === "maps" && !lead.website && <Badge tone="amber">No website</Badge>}
             {Object.entries(lead.socials ?? {}).map(([k, url]) => url && (
               <a key={k} href={url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline">
                 <AtSign size={14} />{SOCIAL_LABEL[k] ?? k}<ExternalLink size={12} />
@@ -268,7 +311,7 @@ function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () =>
         {!lead.email && <p className="mt-2 text-xs text-amber">Add an email address (or check the website to find one) before drafting.</p>}
       </section>
 
-      <DmSection id={id} socials={lead.socials ?? {}} />
+      <PitchSection id={id} socials={lead.socials ?? {}} phone={lead.phone ?? ""} />
 
       <section className="border-t border-line-soft pt-4">
         <p className="mb-3 text-xs text-faint">

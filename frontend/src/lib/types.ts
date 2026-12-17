@@ -42,7 +42,11 @@ export interface Lead {
   kind: "client" | "agency";
   source: string;
   source_detail: string;
-  socials: { x?: string; telegram?: string; discord?: string } | null;
+  socials: { x?: string; telegram?: string; discord?: string; facebook?: string; instagram?: string } | null;
+  phone: string | null;
+  address: string | null;
+  maps_url: string | null;
+  place: { provider?: "google" | "osm"; category?: string; rating?: number | null; reviews?: number } | null;
   status: LeadStatus;
   score: number;
   score_reasons: ScoreReason[];
@@ -59,7 +63,8 @@ export interface AutopilotRun {
   started?: string;
   finished?: string;
   error?: string;
-  sources?: Record<string, { found: number; error?: string }>;
+  sources?: Record<string, { found: number; error?: string; provider?: string; no_website?: number }>;
+  to_call?: number;
   added?: number;
   researched?: number;
   qualified?: number;
@@ -74,6 +79,13 @@ export interface AutopilotStatus {
   last_run: AutopilotRun | null;
   sources: { key: string; label: string; explain: string; leads: number }[];
   pasted_leads: number;
+  local: {
+    categories: { key: string; label: string }[];
+    category: string;
+    area: string;
+    radius_km: number;
+    google_key_set: boolean;
+  };
 }
 
 export interface PolicyCheck {
