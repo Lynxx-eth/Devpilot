@@ -40,6 +40,18 @@ def _daily_backup(_db) -> None:  # noqa: ANN001
     backup.prune_automatic()
 
 
+def _autopilot(db) -> None:  # noqa: ANN001
+    from .services import pipeline
+    from .services import settings_store as ss
+
+    if not ss.get(db, "autopilot.enabled") or not pipeline._lock.acquire(blocking=False):
+        return
+    try:
+        pipeline.run_autopilot(db)
+    finally:
+        pipeline._lock.release()
+
+
 def is_running() -> bool:
     return bool(_scheduler and _scheduler.running)
 
@@ -55,6 +67,8 @@ def start() -> None:
                        max_instances=1, coalesce=True)
     _scheduler.add_job(lambda: _job("followups", outreach.create_due_followups), "interval", hours=1, id="followups",
                        max_instances=1, coalesce=True)
+    _scheduler.add_job(lambda: _job("autopilot", _autopilot), "cron", hour=7, minute=0, id="autopilot",
+                       max_instances=1, coalesce=True, misfire_grace_time=6 * 3600)
     _scheduler.add_job(lambda: _job("backup", _daily_backup), "cron", hour=3, minute=0, id="backup",
                        max_instances=1, coalesce=True)
     _scheduler.start()

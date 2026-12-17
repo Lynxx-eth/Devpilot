@@ -7,10 +7,10 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import LEAD_STATUSES, Lead, LeadAnalysis, Message, PortfolioEntry
+from ..models import LEAD_STATUSES, Lead, Message
 from ..security import require_owner
 from ..serialize import row
-from ..services import ai, audit, notify, outreach, research, scoring
+from ..services import audit, notify, outreach, pipeline, research
 
 router = APIRouter(prefix="/api/leads", tags=["leads"], dependencies=[Depends(require_owner)])
 
@@ -49,18 +49,8 @@ def lead_dict(lead: Lead, full: bool = False) -> dict:
     return d
 
 
-def find_duplicate(db: Session, email: str, domain: str, exclude_id: int | None = None) -> Lead | None:
-    conds = []
-    if email:
-        conds.append(Lead.email == email)
-    if domain:
-        conds.append(Lead.domain == domain)
-    if not conds:
-        return None
-    q = db.query(Lead).filter(or_(*conds))
-    if exclude_id:
-        q = q.filter(Lead.id != exclude_id)
-    return q.first()
+find_duplicate = pipeline.find_duplicate
+_rescore = pipeline.rescore
 
 
 def _clean(data: dict) -> dict:
@@ -73,10 +63,12 @@ def _clean(data: dict) -> dict:
 
 
 @router.get("")
-def list_leads(status: str = "", q: str = "", db: Session = Depends(get_db)):
+def list_leads(status: str = "", q: str = "", source: str = "", db: Session = Depends(get_db)):
     query = db.query(Lead)
     if status:
         query = query.filter(Lead.status == status)
+    if source:
+        query = query.filter(Lead.source == source)
     if q:
         like = f"%{q}%"
         query = query.filter(or_(Lead.company.ilike(like), Lead.contact_name.ilike(like), Lead.email.ilike(like),
@@ -181,58 +173,27 @@ def delete_lead(lid: int, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
-def _rescore(db: Session, lead: Lead) -> None:
-    industries = {i.lower() for (i,) in db.query(PortfolioEntry.industry)
-                  .filter(PortfolioEntry.verified.is_(True), PortfolioEntry.industry != "").all()}
-    latest = lead.analyses[0] if lead.analyses else None
-    lead.score, lead.score_reasons = scoring.score_lead(lead, latest, industries)
-
-
 @router.post("/{lid}/research")
 def research_lead(lid: int, db: Session = Depends(get_db)):
     lead = db.get(Lead, lid) or _404()
     if not lead.website:
         raise HTTPException(400, "Add the company's website first")
     try:
-        final_url, html, size, secs, https_ok = research.fetch(lead.website)
-        result = research.analyze_html(html, final_url, size, secs, https_ok)
+        pipeline.research_lead(db, lead)
     except research.FetchError as e:
-        analysis = LeadAnalysis(lead_id=lead.id, url=lead.website, error=str(e))
-        db.add(analysis)
-        db.flush()
-        db.refresh(lead)
-        _rescore(db, lead)
         db.commit()
         raise HTTPException(422, f"Couldn't analyze the website: {e}") from e
-
-    previous = lead.analyses[0] if lead.analyses else None
-    summary = ""
-    if previous and previous.content_hash == result["content_hash"] and previous.summary:
-        summary = previous.summary  # unchanged page: reuse, don't pay for AI again
-    analysis = LeadAnalysis(lead_id=lead.id, url=final_url, content_hash=result["content_hash"], title=result["title"],
-                            description=result["description"], signals=result["signals"],
-                            opportunities=result["opportunities"], summary=summary)
-    db.add(analysis)
-    if not lead.email and result["signals"]["emails"]:
-        lead.email = result["signals"]["emails"][0]
-    db.flush()
-    db.refresh(lead)
-    _rescore(db, lead)
-    if lead.status == "new":
-        lead.status = "qualified" if lead.score >= scoring.QUALIFIED_AT else "researched"
-    # Spend AI only on leads worth contacting.
-    if not summary and lead.score >= scoring.QUALIFIED_AT and ai.active_provider(db) != "none":
-        try:
-            text, _ = ai.complete(db, "lead_summary",
-                                  "Summarize this business for a freelance developer in 2-3 sentences: what they do, "
-                                  "who their customers are, and one way better software could help them.",
-                                  ai.untrusted("website", result["text"], 6000))
-            analysis.summary = text.strip()[:1500]
-        except ai.AIUnavailable:
-            pass
-    audit.log(db, "system", "lead.researched", "lead", lid, score=lead.score)
     db.commit()
     return get_lead(lid, db)
+
+
+@router.post("/{lid}/dm")
+def dm_for_lead(lid: int, db: Session = Depends(get_db)):
+    """Draft a DM for X/Telegram. You send it yourself; DevPilot never sends DMs."""
+    lead = db.get(Lead, lid) or _404()
+    text, provider = pipeline.dm_draft(db, lead)
+    db.commit()
+    return {"text": text, "ai_provider": provider, "socials": lead.socials or {}}
 
 
 @router.post("/{lid}/draft")

@@ -58,6 +58,28 @@ def approve_message(mid: int, data: ApproveIn, db: Session = Depends(get_db)):
     return {"status": status, "error": m.error, "message": msg_dict(m)}
 
 
+class BatchIn(BaseModel):
+    ids: list[int] | None = None  # message ids; default: every first email waiting for review
+
+
+@router.post("/approvals/approve-all")
+def approve_all_first_emails(data: BatchIn, db: Session = Depends(get_db)):
+    """Approve first emails in one go. Replies to clients still go through one at a time."""
+    q = db.query(Message).filter(Message.kind == "outreach", Message.status == "needs_review")
+    if data.ids is not None:
+        q = q.filter(Message.id.in_(data.ids))
+    result = {"sent": 0, "queued": 0, "skipped": 0}
+    for m in q.order_by(Message.id).all():
+        try:
+            status = outreach.approve(db, m)
+        except outreach.OutreachBlocked:
+            result["skipped"] += 1
+            continue
+        result["sent" if status == "sent" else "queued"] += 1
+    db.commit()
+    return result
+
+
 @router.post("/messages/{mid}/reject")
 def reject_message(mid: int, db: Session = Depends(get_db)):
     m = db.get(Message, mid) or _404()

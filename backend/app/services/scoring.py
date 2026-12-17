@@ -12,13 +12,21 @@ def score_lead(lead: Lead, analysis: LeadAnalysis | None, portfolio_industries: 
     def add(points: int, text: str) -> None:
         reasons.append({"points": points, "reason": text})
 
+    socials = lead.socials or {}
     if lead.email:
         add(15, "Has a direct contact email")
+    elif socials.get("x") or socials.get("telegram"):
+        add(10, "No email, but reachable by X or Telegram DM")
     else:
         add(0, "No contact email yet. Add one before outreach")
 
     if lead.kind == "agency":
         add(10, "Agency: a partnership could bring repeat work")
+
+    if lead.source == "hn_hiring":
+        add(20, "Publicly hiring developers right now, so budget exists")
+    elif lead.source == "defillama":
+        add(5, "Newly listed crypto project")
 
     ind = (lead.industry or "").strip().lower()
     if ind and ind in portfolio_industries:
@@ -41,6 +49,16 @@ def score_lead(lead: Lead, analysis: LeadAnalysis | None, portfolio_industries: 
             add(5, "No contact form or booking flow")
         if s.get("has_shop"):
             add(5, "Sells online: technical work tends to have budget")
+        if s.get("waitlist"):
+            add(15, "Pre-launch with a waitlist: the product still needs building")
+            if not s.get("has_referral"):
+                add(10, "Waitlist has no referral loop: a concrete, quick win to pitch")
+        if s.get("web3"):
+            add(15, "Crypto/web3 project: matches your focus")
+            if not s.get("has_app_link"):
+                add(5, "No app or dashboard yet")
+            if not s.get("has_docs"):
+                add(5, "No docs page")
     elif analysis and analysis.error:
         add(0, f"Website check failed: {analysis.error}")
     else:

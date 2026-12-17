@@ -99,6 +99,8 @@ class Lead(Stamped, Base):
     kind: Mapped[str] = mapped_column(String(20), default="client")  # client | agency
     source: Mapped[str] = mapped_column(String(40), default="manual")  # manual | csv | url
     source_detail: Mapped[str] = mapped_column(String(400), default="")
+    # Public social links found on their site or in the source: {"x": url, "telegram": url, "discord": url}
+    socials: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
     status: Mapped[str] = mapped_column(String(20), default="new", index=True)
     score: Mapped[int] = mapped_column(Integer, default=0)
     score_reasons: Mapped[list[dict]] = mapped_column(JSON, default=list)

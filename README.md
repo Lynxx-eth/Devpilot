@@ -48,6 +48,25 @@ Or double-click `start-devpilot.cmd` to launch both.
 | Analytics | Funnel, reply and win rates, paid vs spent, reply types, AI spend |
 | Settings | AI provider switch (Off / OpenAI / Gemini), reply rules, Gmail, Telegram, 2FA, backups |
 
+## Find clients (Autopilot)
+
+**Find clients** runs the whole pipeline: find, research, score, draft. You approve the drafts.
+
+Sources, all free and public:
+
+- **DefiLlama:** crypto protocols listed recently, filtered by maximum TVL
+- **Hacker News "Who is hiring":** this month's posts matching your keywords (crypto, web3, solidity…)
+- **Show HN:** recent launches mentioning a waitlist or early access
+- **Pasted websites:** for example from X searches like "join the waitlist"
+
+How it works:
+
+- Research spots waitlists without referral loops, crypto projects without an app or docs, and the usual site problems.
+- It finds a contact email on the Contact or About pages and picks up X, Telegram and Discord links.
+- Qualified leads with an email get a first-email draft. **Needs you, Approve all** sends them in one tap, within your daily send cap.
+- Leads with no email get a **Write a DM** button. You send DMs yourself, because X and Telegram ban automated DMs.
+- Switch on **Run every day** to run Autopilot at 07:00 UTC, with a summary sent to Notifications and Telegram.
+
 ## How replies stay safe
 
 The AI only **classifies** an incoming email and **drafts** a reply. Plain code in

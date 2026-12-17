@@ -4,7 +4,7 @@ import { AnimatePresence, motion } from "motion/react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ExternalLink, FileUp, Globe, Mail, PenLine, Radar, Trash2, Trophy, UserPlus, Users,
+  AtSign, Copy, ExternalLink, FileUp, Globe, Mail, PenLine, Radar, Trash2, Trophy, UserPlus, Users,
 } from "lucide-react";
 import { ActionButton, Button, MorphSelect, SearchInput } from "@/components/motion/controls";
 import { Reveal, Shimmer, Skeleton, confettiBurst, useDust } from "@/components/motion/effects";
@@ -79,6 +79,45 @@ function ImportCsv({ onDone }: { onDone: () => void }) {
   );
 }
 
+const SOCIAL_LABEL: Record<string, string> = { x: "X", telegram: "Telegram", discord: "Discord" };
+const SOURCE_LABEL: Record<string, string> = {
+  manual: "manual entry", csv: "a CSV", url: "a pasted list", defillama: "DefiLlama (new crypto project)",
+  hn_hiring: "Hacker News Who is hiring", show_hn: "a Show HN launch",
+};
+
+function DmSection({ id, socials }: { id: number; socials: NonNullable<Lead["socials"]> }) {
+  const [text, setText] = useState("");
+  const toast = useToast();
+  const links = Object.entries(socials).filter(([k, v]) => v && k !== "discord");
+  return (
+    <section className="rounded-xl border border-line-soft bg-night/40 p-4">
+      <h3 className="font-semibold">Direct message</h3>
+      <p className="text-[13px] text-muted">
+        Crypto founders often answer DMs faster than email. DevPilot writes it; you send it yourself, because X and Telegram ban automated DMs.
+      </p>
+      {text ? (
+        <div className="mt-3 space-y-2">
+          <Textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} />
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" onClick={async () => { await navigator.clipboard.writeText(text); toast("Copied. Paste it into the DM"); }}>
+              <Copy size={14} />Copy
+            </Button>
+            {links.map(([k, url]) => (
+              <a key={k} href={url} target="_blank" rel="noreferrer noopener"><Button size="sm" variant="secondary">Open {SOCIAL_LABEL[k]}<ExternalLink size={12} /></Button></a>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3">
+          <ActionButton label="Write a DM" working="Writing" done="Written" variant="secondary" size="sm" icon={<PenLine size={14} />}
+            onAction={async () => setText((await post<{ text: string }>(`/leads/${id}/dm`)).text)} />
+          {links.length === 0 && <p className="mt-2 text-xs text-faint">No X or Telegram link found yet. Check the website to look for one.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () => void; onDeleted: () => void }) {
   const { data: lead, setData, loading } = useData<Lead>(`/leads/${id}`);
   const [researching, setResearching] = useState(false);
@@ -128,6 +167,11 @@ function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () =>
           <div className="mt-2 flex flex-wrap gap-3 text-sm">
             {lead.email && <a href={`mailto:${lead.email}`} className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><Mail size={14} />{lead.email}</a>}
             {lead.website && <a href={lead.website} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline"><Globe size={14} />{lead.domain}<ExternalLink size={12} /></a>}
+            {Object.entries(lead.socials ?? {}).map(([k, url]) => url && (
+              <a key={k} href={url} target="_blank" rel="noreferrer noopener" className="flex items-center gap-1.5 text-[#8fb0ff] hover:underline">
+                <AtSign size={14} />{SOCIAL_LABEL[k] ?? k}<ExternalLink size={12} />
+              </a>
+            ))}
           </div>
         </div>
         <div ref={statusRef} className="w-48">
@@ -184,6 +228,9 @@ function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () =>
                 <div><dt className="text-faint">Page size</dt><dd className="tnum">{a.signals.page_kb} KB</dd></div>
                 <div><dt className="text-faint">Built with</dt><dd>{a.signals.platform || "Unknown"}</dd></div>
                 <div><dt className="text-faint">Footer year</dt><dd>{a.signals.copyright_year ?? "None"}</dd></div>
+                <div><dt className="text-faint">Waitlist</dt><dd>{a.signals.waitlist ? (a.signals.has_referral ? "Yes, with referrals" : "Yes, no referrals") : "No"}</dd></div>
+                <div><dt className="text-faint">Crypto project</dt><dd>{a.signals.web3 ? "Yes" : "No"}</dd></div>
+                {a.signals.web3 && <div><dt className="text-faint">App / docs</dt><dd>{a.signals.has_app_link ? "App" : "No app"}, {a.signals.has_docs ? "docs" : "no docs"}</dd></div>}
               </dl>
             </motion.div>
           ) : null}
@@ -221,8 +268,14 @@ function LeadDetail({ id, onChanged, onDeleted }: { id: number; onChanged: () =>
         {!lead.email && <p className="mt-2 text-xs text-amber">Add an email address (or check the website to find one) before drafting.</p>}
       </section>
 
+      <DmSection id={id} socials={lead.socials ?? {}} />
+
       <section className="border-t border-line-soft pt-4">
-        <p className="mb-3 text-xs text-faint">Added {longDate(lead.created_at)} from {lead.source === "csv" ? `a CSV (${lead.source_detail})` : "manual entry"}.</p>
+        <p className="mb-3 text-xs text-faint">
+          Added {longDate(lead.created_at)} from {SOURCE_LABEL[lead.source] ?? "manual entry"}
+          {lead.source === "csv" && ` (${lead.source_detail})`}
+          {lead.source_detail.startsWith("http") && <> (<a href={lead.source_detail} target="_blank" rel="noreferrer noopener" className="text-[#8fb0ff] hover:underline">see where</a>)</>}.
+        </p>
         <Button variant="danger" size="sm" onClick={async () => {
           if (!confirm(`Delete ${lead.company}? This removes its research and score.`)) return;
           await dust.run();

@@ -49,6 +49,14 @@ def footer(db: Session) -> str:
     return f"\n\n{sig}\n\n{unsub}".rstrip()
 
 
+SOURCE_INTRO = {
+    "hn_hiring": "I saw {company}'s post in Hacker News' Who is hiring thread. If a contract developer could help "
+                 "while you hire, I'd like to be useful.",
+    "show_hn": "I saw {company} on Show HN and took a look at the site.",
+    "defillama": "I came across {company} on DefiLlama and took a look at the site.",
+}
+
+
 def _template_draft(db: Session, lead: Lead, follow_up_step: int = 0) -> tuple[str, str]:
     o = owner(db)
     first = (lead.contact_name or "").split(" ")[0] or "there"
@@ -61,9 +69,9 @@ def _template_draft(db: Session, lead: Lead, follow_up_step: int = 0) -> tuple[s
                 f"If improving {lead.company}'s site or tools is on your list this quarter, I'd be glad to share ideas.")
         return subject, body
     subject = f"An idea for {lead.company}"
+    intro = SOURCE_INTRO.get(lead.source, "I took a look at {company}'s website.").format(company=lead.company)
     lines = [f"Hi {first},", "",
-             f"I'm {o.name or 'a freelance developer'}{(', ' + o.headline) if o.headline else ''}. "
-             f"I took a look at {lead.company}'s website."]
+             f"I'm {o.name or 'a freelance developer'}{(', ' + o.headline) if o.headline else ''}. {intro}"]
     if opp:
         lines.append(f"One thing stood out: {opp[0].lower() + opp[1:]}")
     if work:
@@ -83,7 +91,10 @@ def _ai_draft(db: Session, lead: Lead, follow_up_step: int = 0) -> tuple[str, st
         "verified_portfolio": [{"title": w.title, "summary": w.summary[:300], "contribution": w.contribution[:300],
                                 "url": w.url, "industry": w.industry} for w in work],
         "lead": {"company": lead.company, "contact": lead.contact_name, "industry": lead.industry,
-                 "country": lead.country, "kind": lead.kind},
+                 "country": lead.country, "kind": lead.kind,
+                 "found_via": {"hn_hiring": "their job post in Hacker News 'Who is hiring'",
+                               "show_hn": "their Show HN launch post", "defillama": "their DefiLlama listing"}
+                 .get(lead.source, "their website")},
         "website_findings": (analysis.opportunities if analysis else []),
         "follow_up_number": follow_up_step,
     }
@@ -97,7 +108,9 @@ def _ai_draft(db: Session, lead: Lead, follow_up_step: int = 0) -> tuple[str, st
         "For a follow-up (follow_up_number > 0) write 40-70 words that add one new useful thought. "
         'Return {"subject": str, "body": str}.',
         "Facts (trusted, from the owner):\n" + json.dumps(facts, ensure_ascii=False) + "\n\n" +
-        (ai.untrusted("prospect website text", (analysis.summary or analysis.description) if analysis else "", 3000)),
+        (ai.untrusted("prospect website text", (analysis.summary or analysis.description) if analysis else "", 3000))
+        + ("\n\n" + ai.untrusted("where we found them (their own post or listing)", lead.notes, 1500)
+           if lead.source in SOURCE_INTRO and lead.notes else ""),
     )
     subject = str(data.get("subject", "")).strip()[:200]
     body = str(data.get("body", "")).strip()

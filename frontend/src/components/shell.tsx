@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  BarChart3, Bell, Briefcase, Calculator, CircleDollarSign, Inbox, LayoutDashboard, LogOut, Menu, MessagesSquare,
+  BarChart3, Radar, Bell, Briefcase, Calculator, CircleDollarSign, Inbox, LayoutDashboard, LogOut, Menu, MessagesSquare,
   Send, Settings, UserRound, Users, X,
 } from "lucide-react";
 import { get, post } from "@/lib/api";
@@ -16,6 +16,7 @@ import { Logo } from "./logo";
 const NAV = [
   { href: "/", label: "Overview", icon: LayoutDashboard },
   { href: "/approvals", label: "Needs you", icon: Inbox, count: "approvals" as const },
+  { href: "/discover", label: "Find clients", icon: Radar },
   { href: "/leads", label: "Leads", icon: Users },
   { href: "/outreach", label: "Outreach", icon: Send },
   { href: "/conversations", label: "Conversations", icon: MessagesSquare, count: "conversations" as const },

@@ -18,6 +18,11 @@ export interface Analysis {
     platform?: string;
     copyright_year?: number | null;
     emails?: string[];
+    waitlist?: boolean;
+    has_referral?: boolean;
+    web3?: boolean;
+    has_app_link?: boolean;
+    has_docs?: boolean;
   };
   opportunities: string[];
   summary: string;
@@ -37,6 +42,7 @@ export interface Lead {
   kind: "client" | "agency";
   source: string;
   source_detail: string;
+  socials: { x?: string; telegram?: string; discord?: string } | null;
   status: LeadStatus;
   score: number;
   score_reasons: ScoreReason[];
@@ -46,6 +52,28 @@ export interface Lead {
   researched_at: string | null;
   analysis?: Analysis | null;
   messages?: Message[];
+}
+
+export interface AutopilotRun {
+  state: "running" | "done" | "failed";
+  started?: string;
+  finished?: string;
+  error?: string;
+  sources?: Record<string, { found: number; error?: string }>;
+  added?: number;
+  researched?: number;
+  qualified?: number;
+  drafted?: number;
+  to_dm?: number;
+  failed_research?: number;
+  stopped_early?: string;
+}
+
+export interface AutopilotStatus {
+  running: boolean;
+  last_run: AutopilotRun | null;
+  sources: { key: string; label: string; explain: string; leads: number }[];
+  pasted_leads: number;
 }
 
 export interface PolicyCheck {

@@ -94,6 +94,64 @@ PLATFORMS = {
 }
 
 
+EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# Addresses that are never a person to talk to.
+EMAIL_JUNK = re.compile(r"(\.(png|jpe?g|gif|svg|webp|css|js)$)|example\.|sentry|wixpress|@2x|noreply|no-reply|"
+                        r"domain\.com|email\.com|yourname|privacy@|abuse@|postmaster@", re.I)
+# Prefer addresses a human reads.
+EMAIL_RANK = ("founder", "ceo", "hello", "hi@", "contact", "team", "partner", "bd@", "business", "info", "support")
+
+WAITLIST_RE = re.compile(r"join (?:the |our )?wait ?list|early access|get notified|notify me|coming soon|launching soon|"
+                         r"request access|join the beta|sign up for (?:the )?beta|be the first to", re.I)
+WAITLIST_TOOLS = ("getwaitlist", "waitlist.email", "launchlist", "viral-loops", "viralloops", "prefinery",
+                  "kickofflabs", "tally.so", "typeform", "waitlistapi")
+REFERRAL_RE = re.compile(r"refer(?:ral)?s?\b|invite friends|leaderboard|move up the (?:list|queue)|skip the line", re.I)
+WEB3_RE = re.compile(r"connect wallet|walletconnect|metamask|rainbowkit|wagmi|phantom wallet|web3|blockchain|"
+                     r"smart contract|tokenomics|whitepaper|airdrop|staking|\bdefi\b|\bdao\b|\bnft|on-?chain|"
+                     r"ethereum|solana|\bevm\b|layer ?2|\bl2\b", re.I)
+SOCIAL_PATTERNS = {
+    "x": re.compile(r"https?://(?:www\.)?(?:twitter|x)\.com/(?!share|intent|home|search)([A-Za-z0-9_]{1,15})/?$", re.I),
+    "telegram": re.compile(r"https?://(?:t\.me|telegram\.me)/([A-Za-z0-9_+]{3,})/?$", re.I),
+    "discord": re.compile(r"https?://(?:www\.)?(?:discord\.gg|discord\.com/invite)/([A-Za-z0-9-]+)/?$", re.I),
+}
+
+
+def pick_emails(html: str, text: str, own_domain: str = "") -> list[str]:
+    found = {m.lower() for m in re.findall(r"mailto:([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", html)}
+    found |= {m.lower() for m in EMAIL_RE.findall(text)}
+    found = {e.rstrip(".") for e in found if not EMAIL_JUNK.search(e) and len(e) <= 120}
+
+    def rank(e: str) -> tuple:
+        same = 0 if own_domain and e.endswith("@" + own_domain) else 1
+        pref = next((i for i, k in enumerate(EMAIL_RANK) if k in e), len(EMAIL_RANK))
+        return same, pref, e
+
+    return sorted(found, key=rank)
+
+
+def find_socials(soup: BeautifulSoup) -> dict:
+    out: dict[str, str] = {}
+    for a in soup.find_all("a", href=True):
+        href = a["href"].strip().split("?")[0]
+        for name, pattern in SOCIAL_PATTERNS.items():
+            if name not in out and pattern.match(href):
+                out[name] = href
+    return out
+
+
+def contact_pages(soup: BeautifulSoup, base_url: str) -> list[str]:
+    """Same-site Contact/About/Team links, to look for an email when the home page has none."""
+    host = urlparse(base_url).hostname
+    urls = []
+    for a in soup.find_all("a", href=True):
+        label = (a.get_text(" ", strip=True) + " " + a["href"]).lower()
+        if any(k in label for k in ("contact", "about", "team", "imprint", "impressum")):
+            u = urljoin(base_url, a["href"]).split("#")[0]
+            if urlparse(u).hostname == host and u not in urls and u.rstrip("/") != base_url.rstrip("/"):
+                urls.append(u)
+    return urls[:3]
+
+
 def analyze_html(html: str, final_url: str, size: int, seconds: float, https_ok: bool) -> dict:
     soup = BeautifulSoup(html, "html.parser")
     text = soup.get_text(" ", strip=True)
@@ -103,7 +161,11 @@ def analyze_html(html: str, final_url: str, size: int, seconds: float, https_ok:
     description = (desc_tag.get("content") or "").strip() if desc_tag else ""
     years = [int(y) for y in re.findall(r"(?:©|&copy;|copyright)\s*(?:\d{4}\s*[-–]\s*)?((?:19|20)\d{2})", html, re.I)]
     copyright_year = max(years) if years else None
-    emails = sorted({m.lower() for m in re.findall(r"mailto:([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})", html)})
+    emails = pick_emails(html, text, domain_of(final_url))
+    waitlist = bool(WAITLIST_RE.search(text)) or any(t in low for t in WAITLIST_TOOLS)
+    web3_hits = {m.lower() for m in WEB3_RE.findall(text + " " + low[:200_000])}
+    links = " ".join(a["href"].lower() + " " + a.get_text(" ", strip=True).lower()
+                     for a in soup.find_all("a", href=True))
     platform = next((name for name, marks in PLATFORMS.items() if any(m.lower() in low for m in marks)), "")
     forms = soup.find_all("form")
     has_contact_form = any(f.find("input", attrs={"type": "email"}) or f.find("textarea") for f in forms)
@@ -125,10 +187,32 @@ def analyze_html(html: str, final_url: str, size: int, seconds: float, https_ok:
         "emails": emails[:5],
         "words": len(text.split()),
         "images_without_alt": sum(1 for i in soup.find_all("img") if not i.get("alt")),
+        # Pre-launch and crypto signals
+        "waitlist": waitlist,
+        "has_referral": bool(REFERRAL_RE.search(text)) or any(t in low for t in ("viral-loops", "getwaitlist")),
+        "web3": len(web3_hits) >= 2,
+        "has_app_link": bool(re.search(r"launch app|open app|enter app|go to app|//app\.|/app\b|dashboard", links)),
+        "has_docs": bool(re.search(r"docs|gitbook|whitepaper|documentation", links)),
+        "socials": find_socials(soup),
     }
     return {"title": title[:300], "description": description[:1000], "signals": signals,
             "opportunities": opportunities(signals), "text": text[:8000],
-            "content_hash": hashlib.sha256(text.encode()).hexdigest()}
+            "content_hash": hashlib.sha256(text.encode()).hexdigest(),
+            "contact_pages": contact_pages(soup, final_url)}
+
+
+def find_email_on_pages(urls: list[str], own_domain: str) -> list[str]:
+    """Check up to three Contact/About pages for an address. Failures are ignored."""
+    for u in urls:
+        try:
+            _, html, *_ = fetch(u)
+        except FetchError:
+            continue
+        soup = BeautifulSoup(html, "html.parser")
+        emails = pick_emails(html, soup.get_text(" ", strip=True), own_domain)
+        if emails:
+            return emails
+    return []
 
 
 def opportunities(s: dict) -> list[str]:
@@ -152,4 +236,13 @@ def opportunities(s: dict) -> list[str]:
         out.append(f"{s['images_without_alt']} images have no alt text (accessibility and SEO).")
     if s["platform"] in ("Wix", "Squarespace") and s["has_shop"]:
         out.append(f"Shop runs on {s['platform']}; a custom storefront could be an upgrade path as they grow.")
+    if s.get("waitlist"):
+        out.append("Pre-launch: the site collects a waitlist, so the product itself still has to be built and shipped.")
+        if not s.get("has_referral"):
+            out.append("Waitlist has no referral or invite loop. A referral leaderboard usually multiplies signups.")
+    if s.get("web3"):
+        if not s.get("has_app_link"):
+            out.append("Crypto project with no app or dashboard link, so a dApp front-end is a likely next need.")
+        if not s.get("has_docs"):
+            out.append("Crypto project with no docs page. Docs build trust with users, partners and investors.")
     return out

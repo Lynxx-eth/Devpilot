@@ -164,7 +164,8 @@ def get_settings_api(db: Session = Depends(get_db)):
     return {"values": ss.public_settings(db), "intents": INTENTS, "gmail_redirect_uri": gmail.redirect_uri()}
 
 
-LOCKED = {"outreach.require_approval", "gmail.address", "gmail.last_sync", "gmail.refresh_token"}
+LOCKED = {"outreach.require_approval", "gmail.address", "gmail.last_sync", "gmail.refresh_token",
+          "autopilot.last_run"}
 
 
 @router.put("/settings", dependencies=owner_only)
@@ -184,6 +185,10 @@ def put_settings(values: dict, db: Session = Depends(get_db)):
             raise HTTPException(400, "Provider must be none, openai or gemini")
         if k == "replies.allowed_intents":
             v = [i for i in (v or []) if i in INTENTS]
+        if k == "autopilot.sources":
+            v = [s for s in (v or []) if s in ("defillama", "hn_hiring", "show_hn")]
+        if k == "autopilot.max_new_leads":
+            v = max(1, min(100, int(v)))
         if k == "replies.min_confidence":
             v = max(0.5, min(1.0, float(v)))
         if k in ss.SECRET_KEYS and v == "__keep__":

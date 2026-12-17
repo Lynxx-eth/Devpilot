@@ -9,7 +9,7 @@ from . import scheduler
 from .config import get_settings
 from .db import engine, init_db
 from .ratelimit import RateLimitMiddleware
-from .routers import auth, delivery, leads, messages, profile, system
+from .routers import auth, autopilot, delivery, leads, messages, profile, system
 
 
 @asynccontextmanager
@@ -26,7 +26,8 @@ app.add_middleware(RateLimitMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=[get_settings().frontend_origin], allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 
-for r in (auth.router, profile.router, leads.router, messages.router, delivery.router, system.router):
+for r in (auth.router, profile.router, leads.router, messages.router, delivery.router, system.router,
+          autopilot.router):
     app.include_router(r)
 
 

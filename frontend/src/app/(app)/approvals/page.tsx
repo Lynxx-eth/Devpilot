@@ -126,13 +126,26 @@ function QuoteItem({ a }: { a: Approval }) {
 }
 
 export default function ApprovalsPage() {
-  const { data, setData, loading } = useData<Approval[]>("/approvals", { listen: true });
+  const { data, setData, loading, reload } = useData<Approval[]>("/approvals", { listen: true });
   const [gone, setGone] = useState<number[]>([]);
+  const toast = useToast();
   const items = (data ?? []).filter((a) => !gone.includes(a.id));
+  const firstEmails = items.filter((a) => a.kind === "message" && a.message?.kind === "outreach" && a.message.status === "needs_review");
 
   return (
     <div>
-      <PageHeader title="Needs you" explain="Drafts and decisions waiting for your approval. Nothing here goes out until you say so." />
+      <PageHeader title="Needs you" explain="Drafts and decisions waiting for your approval. Nothing here goes out until you say so."
+        actions={firstEmails.length > 1 ? (
+          <ActionButton label={`Approve all ${firstEmails.length} first emails`} working="Approving" done="Approved" icon={<CheckCircle2 size={15} />}
+            onAction={async () => {
+              if (!confirm(`Approve and send ${firstEmails.length} first emails? Skim them first. Replies to clients still need you one by one.`)) return;
+              const r = await post<{ sent: number; queued: number; skipped: number }>("/approvals/approve-all", { ids: firstEmails.map((a) => a.message!.id) });
+              toast(r.sent ? `${r.sent} sent${r.queued ? `, ${r.queued} waiting (daily limit or Gmail not connected)` : ""}` :
+                `${r.queued} approved. Connect Gmail to send them, or copy them from Outreach`);
+              reload();
+              announceChange();
+            }} />
+        ) : undefined} />
       <Reveal ready={!loading} skeleton={<div className="space-y-4">{[0, 1].map((i) => <Skeleton key={i} className="h-72 rounded-2xl" />)}</div>}>
         {items.length === 0 ? (
           <Card>

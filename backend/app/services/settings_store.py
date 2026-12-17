@@ -29,6 +29,16 @@ DEFAULTS: dict[str, Any] = {
     "replies.allowed_intents": ["acknowledge", "portfolio_request", "schedule_call", "thanks"],
     "replies.min_confidence": 0.85,
     "replies.booking_link": "",
+    # Autopilot: find leads from public sources, research them and draft first emails for approval
+    "autopilot.enabled": False,
+    "autopilot.sources": ["defillama", "hn_hiring", "show_hn"],
+    "autopilot.max_new_leads": 30,  # per run
+    "autopilot.defillama_days": 45,  # only projects listed in the last N days
+    "autopilot.defillama_max_tvl": 5_000_000,  # smaller projects are likelier to need a freelancer
+    "autopilot.keywords": "crypto, web3, blockchain, defi, solidity, ethereum, solana, nft, wallet, token, dapp",
+    "autopilot.showhn_queries": "waitlist, early access, coming soon",
+    "autopilot.auto_draft": True,
+    "autopilot.last_run": None,
     # Notifications
     "notify.telegram_enabled": False,
     "notify.telegram_chat_id": "",
