@@ -100,10 +100,50 @@ GOOGLE_ERRORS = {
 
 
 def explain_google_error(code: str, description: str = "") -> str:
+    raw = f"(Google said: {code or 'unknown error'}{', ' + description if description else ''})"
     msg = GOOGLE_ERRORS.get(code)
-    if msg:
-        return msg
-    return f"Google refused the sign-in ({code or 'unknown error'}{': ' + description if description else ''})"
+    return f"{msg}. {raw}" if msg else f"Google refused the sign-in {raw}"
+
+
+def credentials_hint(db: Session) -> dict:
+    # Enough to compare with Google Cloud (which shows secrets as ****abcd) without revealing the secret.
+    client_id, client_secret = _client(db)
+    return {"client_id": client_id, "secret_length": len(client_secret), "secret_end": client_secret[-4:],
+            "secret_start": client_secret[:7]}
+
+
+def check_credentials(db: Session) -> dict:
+    """Ask Google whether the client ID and secret belong together, using a dummy sign-in code.
+
+    Google checks the client first: a wrong pair answers invalid_client, a right pair answers invalid_grant
+    (because the code is fake). Nothing is granted or stored.
+    """
+    client_id, client_secret = _client(db)
+    hint = credentials_hint(db)
+    if not client_id or not client_secret:
+        return {"ok": False, "message": "Save your client ID and secret first", **hint}
+    r = httpx.post("https://oauth2.googleapis.com/token", data={
+        "code": "devpilot-credential-check", "client_id": client_id, "client_secret": client_secret,
+        "redirect_uri": redirect_uri(), "grant_type": "authorization_code"}, timeout=20)
+    try:
+        err = r.json()
+    except ValueError:
+        err = {}
+    code = str(err.get("error", r.status_code))
+    if code == "invalid_grant":
+        return {"ok": True, "message": "Google accepts this client ID and secret. Click Connect Gmail", **hint}
+    if code in ("invalid_client", "unauthorized_client"):
+        desc = str(err.get("error_description", ""))
+        if "not found" in desc.lower() or "deleted" in desc.lower():
+            msg = ("Google can't find an OAuth client with this ID. It may be deleted or from another project. "
+                   "Copy the Client ID again from Google Cloud > Clients")
+        else:
+            msg = ("Google rejects this pair: the secret doesn't belong to this client ID. In Google Cloud > "
+                   "Clients, open the client whose ID matches, compare the secret ending shown there with "
+                   f"\"…{hint['secret_end']}\". If you can't see the full secret, click Add secret, copy the new "
+                   "one, paste it here and save")
+        return {"ok": False, "message": f"{msg}. (Google said: {code}{', ' + desc if desc else ''})", **hint}
+    return {"ok": False, "message": explain_google_error(code, str(err.get("error_description", ""))[:150]), **hint}
 
 
 def auth_url(db: Session) -> str:

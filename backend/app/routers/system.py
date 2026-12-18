@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta
+import httpx
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
@@ -162,7 +163,8 @@ def resend(nid: int, db: Session = Depends(get_db)):
 
 @router.get("/settings", dependencies=owner_only)
 def get_settings_api(db: Session = Depends(get_db)):
-    return {"values": ss.public_settings(db), "intents": INTENTS, "gmail_redirect_uri": gmail.redirect_uri()}
+    return {"values": ss.public_settings(db), "intents": INTENTS, "gmail_redirect_uri": gmail.redirect_uri(),
+            "gmail_credentials": gmail.credentials_hint(db)}
 
 
 LOCKED = {"outreach.require_approval", "gmail.address", "gmail.last_sync", "gmail.refresh_token",
@@ -256,6 +258,14 @@ def gmail_connect(db: Session = Depends(get_db)):
         return {"url": gmail.auth_url(db)}
     except gmail.GmailError as e:
         raise HTTPException(400, str(e)) from e
+
+
+@router.post("/gmail/check", dependencies=owner_only)
+def gmail_check(db: Session = Depends(get_db)):
+    try:
+        return gmail.check_credentials(db)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Couldn't reach Google: {e}") from e
 
 
 @router.get("/gmail/callback")

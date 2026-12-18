@@ -12,7 +12,8 @@ import { ago } from "@/lib/format";
 import { announceChange, useData } from "@/lib/use-data";
 
 type Values = Record<string, unknown>;
-interface SettingsData { values: Values; intents: Record<string, string>; gmail_redirect_uri: string }
+interface GmailCredentials { client_id: string; secret_length: number; secret_end: string; secret_start: string }
+interface SettingsData { values: Values; intents: Record<string, string>; gmail_redirect_uri: string; gmail_credentials?: GmailCredentials }
 
 const HARD_STOP = ["pricing", "scope", "deadline", "contract", "payment", "other"];
 const NO_REPLY = ["unsubscribe", "out_of_office", "not_interested"];
@@ -51,6 +52,7 @@ export default function SettingsPage() {
 
   useEffect(() => { if (data) setV(data.values); }, [data]);
   const [gmailError, setGmailError] = useState("");
+  const [gmailCheck, setGmailCheck] = useState<{ ok: boolean; message: string } | null>(null);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("gmail") === "connected") toast("Gmail connected");
@@ -183,12 +185,24 @@ export default function SettingsPage() {
                   <code className="mt-1 block w-fit select-all rounded-md bg-night px-2 py-1 text-xs text-pilot">{data.gmail_redirect_uri}</code></li>
                 <li>Paste the client ID and secret below, save, then connect.</li>
               </ol>
+              {data.gmail_credentials && data.gmail_credentials.secret_length > 0 && (
+                <p className="text-xs text-muted">
+                  Saved secret: {data.gmail_credentials.secret_length} characters, starts <code className="text-ink-2">{data.gmail_credentials.secret_start}</code>, ends <code className="text-ink-2">…{data.gmail_credentials.secret_end}</code>. Google Cloud shows the ending of each client secret, so you can compare it there.
+                </p>
+              )}
+              {gmailCheck && (
+                <div role="status" className={`rounded-xl border px-3 py-2.5 text-sm ${gmailCheck.ok ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200" : "border-red-500/40 bg-red-500/10 text-ink-2"}`}>
+                  {gmailCheck.message}
+                </div>
+              )}
               <div className="grid gap-3 md:grid-cols-2">
                 <Field label="Client ID"><Input value={s("gmail.client_id")} onChange={(e) => setK("gmail.client_id", e.target.value)} /></Field>
                 <Secret label="Client secret" set={Boolean(data.values["gmail.client_secret_set"])} value={secrets["gmail.client_secret"] ?? ""} onChange={(x) => setSecrets({ ...secrets, "gmail.client_secret": x })} />
               </div>
               <div className="flex flex-wrap gap-2">
                 <ActionButton variant="secondary" label="Save" working="Saving" done="Saved" onAction={() => save(["gmail.client_id"], ["gmail.client_secret"])} />
+                <ActionButton variant="secondary" label="Check ID and secret" working="Asking Google" done="Checked"
+                  onAction={async () => { await save(["gmail.client_id"], ["gmail.client_secret"]); setGmailCheck(await post<{ ok: boolean; message: string }>("/gmail/check")); }} />
                 <ActionButton label="Connect Gmail" working="Opening Google" done="Redirecting"
                   onAction={async () => { await save(["gmail.client_id"], ["gmail.client_secret"]); const r = await get<{ url: string }>("/gmail/connect"); window.location.href = r.url; }} />
               </div>

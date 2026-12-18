@@ -376,3 +376,18 @@ def test_forgot_password_reset(client, monkeypatch):
     assert r.status_code == 200
     assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 401
     assert client.post("/api/auth/login", json={"password": "brand new password"}).status_code == 200
+
+
+def test_gmail_credential_check(client, monkeypatch):
+    import httpx
+    client.put("/api/settings", json={"gmail.client_id": "1-a.apps.googleusercontent.com",
+                                      "gmail.client_secret": "GOCSPX-abcdefgh1234"})
+    hint = client.get("/api/settings").json()["gmail_credentials"]
+    assert hint == {"client_id": "1-a.apps.googleusercontent.com", "secret_length": 19, "secret_end": "1234",
+                    "secret_start": "GOCSPX-"}
+    answers = iter([httpx.Response(400, json={"error": "invalid_grant", "error_description": "Bad Request"}),
+                    httpx.Response(401, json={"error": "invalid_client", "error_description": "Unauthorized"})])
+    monkeypatch.setattr(gmail.httpx, "post", lambda *a, **kw: next(answers))
+    assert client.post("/api/gmail/check").json()["ok"] is True
+    r = client.post("/api/gmail/check").json()
+    assert r["ok"] is False and "1234" in r["message"]
