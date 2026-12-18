@@ -187,10 +187,18 @@ export default function SettingsPage() {
                 </div>
                 <ol className="list-decimal space-y-1.5 pl-5 text-sm text-ink-2">
                   <li>
-                    <button type="button" className="font-medium text-pilot underline underline-offset-4"
-                      onClick={async () => { const r = await get<{ code: string }>("/gmail/script"); setScript(r.code); try { await navigator.clipboard.writeText(r.code); toast("Script copied"); } catch { toast("Select the script below and copy it", "info"); } }}>
-                      Copy your DevPilot script
-                    </button>{" "}(it contains your private key).
+                    {!script ? (
+                      <button type="button" className="font-medium text-pilot underline underline-offset-4"
+                        onClick={async () => { const r = await get<{ code: string }>("/gmail/script"); setScript(r.code); }}>
+                        Show your DevPilot script
+                      </button>
+                    ) : (
+                      <Button size="sm" variant="primary" onClick={() => {
+                        // iPhone Safari only allows copying straight from a tap, so the script is loaded first.
+                        navigator.clipboard.writeText(script).then(() => toast("Script copied. Now paste it in Apps Script"),
+                          () => toast("Tap inside the box, Select All, then Copy", "info"));
+                      }}>Copy script</Button>
+                    )}{" "}(it contains your private key).
                     {script && <Textarea readOnly value={script} onFocus={(e) => e.currentTarget.select()} className="mt-2 min-h-32 font-mono text-[11px]" />}
                   </li>
                   <li>Open <a className="text-pilot underline underline-offset-4" href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com</a> (signed in to the Gmail you want to send from). Delete the sample code, paste the script, and save.</li>
