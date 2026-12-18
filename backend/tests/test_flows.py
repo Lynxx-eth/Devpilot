@@ -360,3 +360,19 @@ def test_gmail_rejects_non_google_client_id(client):
     client.put("/api/settings", json={"gmail.client_id": "my-project-name", "gmail.client_secret": "x"})
     r = client.get("/api/gmail/connect")
     assert r.status_code == 400 and "apps.googleusercontent.com" in r.json()["detail"]
+
+
+def test_forgot_password_reset(client, monkeypatch):
+    from app.config import get_settings
+    client.post("/api/auth/logout")
+    # No code configured: reset is off and says how to turn it on.
+    r = client.post("/api/auth/reset-password", json={"reset_code": "anything", "new": "brand new password"})
+    assert r.status_code == 400 and "DEVPILOT_RESET_CODE" in r.json()["detail"]
+    monkeypatch.setattr(get_settings(), "setup_code", "server-owner-code-123")
+    assert client.get("/api/auth/status").json()["reset_available"] is True
+    r = client.post("/api/auth/reset-password", json={"reset_code": "wrong-code-xx", "new": "brand new password"})
+    assert r.status_code == 403
+    r = client.post("/api/auth/reset-password", json={"reset_code": " server-owner-code-123 ", "new": "brand new password"})
+    assert r.status_code == 200
+    assert client.post("/api/auth/login", json={"password": PASSWORD}).status_code == 401
+    assert client.post("/api/auth/login", json={"password": "brand new password"}).status_code == 200

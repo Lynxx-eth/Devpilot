@@ -17,10 +17,14 @@ export default function LoginPage() {
   const [needsCode, setNeedsCode] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"login" | "reset">("login");
+  const [resetCode, setResetCode] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [notice, setNotice] = useState("");
   const { ref, shake } = useShake<HTMLFormElement>();
 
   useEffect(() => {
-    get<{ needs_setup: boolean; signed_in: boolean; totp: boolean }>("/auth/status").then((s) => {
+    get<{ needs_setup: boolean; signed_in: boolean; totp: boolean; reset_available?: boolean }>("/auth/status").then((s) => {
       if (s.needs_setup) router.replace("/setup");
       else if (s.signed_in) router.replace("/");
       setNeedsCode(s.totp);
@@ -31,7 +35,14 @@ export default function LoginPage() {
     e.preventDefault();
     setBusy(true);
     setError("");
+    setNotice("");
     try {
+      if (mode === "reset") {
+        await post("/auth/reset-password", { reset_code: resetCode, new: newPw, code });
+        await post("/auth/login", { password: newPw, code });
+        router.replace("/");
+        return;
+      }
       await post("/auth/login", { password, code });
       router.replace("/");
     } catch (err) {
@@ -44,11 +55,23 @@ export default function LoginPage() {
   };
 
   return (
-    <AuthCard title="Welcome back" explain="Sign in to your DevPilot workspace.">
+    <AuthCard title={mode === "reset" ? "Reset your password" : "Welcome back"}
+      explain={mode === "reset" ? "Prove you own this server with your reset code, then choose a new password." : "Sign in to your DevPilot workspace."}>
       <form ref={ref} onSubmit={submit} className="space-y-4">
-        <Field label="Password">
-          <Input type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} required />
-        </Field>
+        {mode === "login" ? (
+          <Field label="Password">
+            <Input type="password" autoComplete="current-password" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} required />
+          </Field>
+        ) : (
+          <>
+            <Field label="Reset code" hint="Your DEVPILOT_SETUP_CODE. Find it in Render: your DevPilot service > Environment.">
+              <Input type="password" autoComplete="off" autoFocus value={resetCode} onChange={(e) => setResetCode(e.target.value)} required />
+            </Field>
+            <Field label="New password" hint="At least 10 characters.">
+              <Input type="password" autoComplete="new-password" minLength={10} value={newPw} onChange={(e) => setNewPw(e.target.value)} required />
+            </Field>
+          </>
+        )}
         <AnimatePresence>
           {needsCode && (
             <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
@@ -66,10 +89,16 @@ export default function LoginPage() {
             </motion.p>
           )}
         </AnimatePresence>
-        <Button type="submit" variant="primary" className="w-full" disabled={busy || !password}>
+        {notice && <p className="text-sm text-ink-2">{notice}</p>}
+        <Button type="submit" variant="primary" className="w-full"
+          disabled={busy || (mode === "login" ? !password : !resetCode || newPw.length < 10)}>
           {busy && <Loader2 size={16} className="animate-spin" />}
-          <SwapText text={busy ? "Signing in" : "Sign in"} />
+          <SwapText text={mode === "reset" ? (busy ? "Resetting" : "Set new password") : (busy ? "Signing in" : "Sign in")} />
         </Button>
+        <button type="button" className="block w-full text-center text-sm text-muted underline-offset-4 hover:text-ink hover:underline"
+          onClick={() => { setMode(mode === "login" ? "reset" : "login"); setError(""); }}>
+          {mode === "login" ? "Forgot your password?" : "Back to sign in"}
+        </button>
       </form>
     </AuthCard>
   );

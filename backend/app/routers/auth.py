@@ -47,6 +47,7 @@ def status(request: Request, db: Session = Depends(get_db)):
             signed_in = False
     return {"needs_setup": owner is None, "setup_code_required": owner is None and bool(get_settings().setup_code),
             "signed_in": signed_in, "totp": bool(owner and owner.totp_enabled),
+            "reset_available": len(_reset_code()) >= 8,
             "name": owner.name if owner and signed_in else ""}
 
 
@@ -104,6 +105,44 @@ def change_password(data: PasswordIn, owner: OwnerProfile = Depends(require_owne
         raise HTTPException(400, "Your current password isn't right")
     owner.password_hash = hash_password(data.new)
     audit.log(db, "owner", "password.changed")
+    db.commit()
+    return {"ok": True}
+
+
+class ResetIn(BaseModel):
+    reset_code: str = Field(max_length=200)
+    new: str = Field(min_length=10, max_length=200)
+    code: str = ""
+
+
+def _reset_code() -> str:
+    s = get_settings()
+    return (s.reset_code or s.setup_code or "").strip()
+
+
+@router.post("/reset-password")
+def reset_password(data: ResetIn, request: Request, db: Session = Depends(get_db)):
+    # Forgotten password: proven by a code only the server owner can read (an env var in the hosting dashboard).
+    ip = request.client.host if request.client else "?"
+    check_lockout(ip)
+    owner = db.query(OwnerProfile).first()
+    if owner is None:
+        raise HTTPException(400, "Set up your account first")
+    expected = _reset_code()
+    if len(expected) < 8:
+        raise HTTPException(400, "Password reset is off. In your Render dashboard, open the DevPilot service > "
+                                 "Environment, add DEVPILOT_RESET_CODE with a long random value, save, wait for the "
+                                 "redeploy, then try again")
+    if not hmac.compare_digest(data.reset_code.strip().encode(), expected.encode()):
+        record_failure(ip)
+        raise HTTPException(403, "That reset code is wrong. It's the DEVPILOT_SETUP_CODE (or DEVPILOT_RESET_CODE) "
+                                 "value in your Render dashboard > Environment")
+    if owner.totp_enabled and not pyotp.TOTP(decrypt(owner.totp_secret)).verify(data.code.strip(), valid_window=1):
+        record_failure(ip)
+        raise HTTPException(401, "Enter the 6-digit code from your authenticator app")
+    owner.password_hash = hash_password(data.new)
+    clear_failures(ip)
+    audit.log(db, "owner", "password.reset")
     db.commit()
     return {"ok": True}
 

@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     backend_public_url: str = "http://localhost:3000"
     # When set (recommended for any public deployment), creating the owner account requires this code.
     setup_code: str = ""
+    # Lets the owner reset a forgotten password from the sign-in page. Falls back to setup_code when empty.
+    reset_code: str = ""
     session_hours: int = 12
     cookie_secure: bool = False
     run_scheduler: bool = True
