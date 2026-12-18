@@ -52,6 +52,8 @@ export default function SettingsPage() {
 
   useEffect(() => { if (data) setV(data.values); }, [data]);
   const [gmailError, setGmailError] = useState("");
+  const [script, setScript] = useState("");
+  const [scriptUrl, setScriptUrl] = useState("");
   const [gmailCheck, setGmailCheck] = useState<{ ok: boolean; message: string } | null>(null);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
@@ -178,6 +180,34 @@ export default function SettingsPage() {
                   <span className="mt-0.5 block text-ink-2">{gmailError}</span>
                 </div>
               )}
+              <div className="space-y-3 rounded-xl border border-pilot/30 bg-pilot/5 p-3">
+                <div>
+                  <b className="text-sm text-ink">Easy way: connect with Google Apps Script</b>
+                  <p className="mt-0.5 text-xs text-muted">No Google Cloud, client ID or secret. Takes about 3 minutes. Emails still send from your own Gmail.</p>
+                </div>
+                <ol className="list-decimal space-y-1.5 pl-5 text-sm text-ink-2">
+                  <li>
+                    <button type="button" className="font-medium text-pilot underline underline-offset-4"
+                      onClick={async () => { const r = await get<{ code: string }>("/gmail/script"); setScript(r.code); try { await navigator.clipboard.writeText(r.code); toast("Script copied"); } catch { toast("Select the script below and copy it", "info"); } }}>
+                      Copy your DevPilot script
+                    </button>{" "}(it contains your private key).
+                    {script && <Textarea readOnly value={script} onFocus={(e) => e.currentTarget.select()} className="mt-2 min-h-32 font-mono text-[11px]" />}
+                  </li>
+                  <li>Open <a className="text-pilot underline underline-offset-4" href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com</a> (signed in to the Gmail you want to send from). Delete the sample code, paste the script, and save.</li>
+                  <li>On the left, click <b className="text-ink">Services +</b>, choose <b className="text-ink">Gmail API</b>, click <b className="text-ink">Add</b>.</li>
+                  <li>At the top, choose the <b className="text-ink">authorize</b> function and click <b className="text-ink">Run</b>. Allow access. If Google says the app isn&apos;t verified, tap <b className="text-ink">Advanced</b> then <b className="text-ink">Go to (unsafe)</b>. It&apos;s your own script.</li>
+                  <li>Click <b className="text-ink">Deploy → New deployment</b>, type <b className="text-ink">Web app</b>, Execute as <b className="text-ink">Me</b>, Who has access <b className="text-ink">Anyone</b>. Deploy and copy the <b className="text-ink">Web app URL</b>.</li>
+                  <li>Paste it here and connect.</li>
+                </ol>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <Input placeholder="https://script.google.com/macros/s/.../exec" value={scriptUrl} onChange={(e) => setScriptUrl(e.target.value)} />
+                  <ActionButton label="Connect" working="Connecting" done="Connected" disabled={!scriptUrl.trim()}
+                    onAction={async () => { const r = await post<{ address: string }>("/gmail/script/connect", { url: scriptUrl }); setGmailError(""); setData(await get<SettingsData>("/settings")); toast(`Gmail connected: ${r.address}`); }} />
+                </div>
+              </div>
+              <details className="rounded-xl border border-line p-3">
+                <summary className="cursor-pointer text-sm text-ink-2">Advanced: connect with a Google Cloud client ID and secret</summary>
+                <div className="mt-3 space-y-3">
               <ol className="list-decimal space-y-1.5 pl-5 text-sm text-ink-2">
                 <li>In Google Cloud Console, create a project and enable the Gmail API.</li>
                 <li>OAuth consent screen: External, add yourself as a test user, then set publishing status to <b className="text-ink">In production</b>. In Testing mode Google expires access every 7 days. You&apos;ll see an &ldquo;unverified app&rdquo; warning; that&apos;s expected for a personal app.</li>
@@ -206,6 +236,8 @@ export default function SettingsPage() {
                 <ActionButton label="Connect Gmail" working="Opening Google" done="Redirecting"
                   onAction={async () => { await save(["gmail.client_id"], ["gmail.client_secret"]); const r = await get<{ url: string }>("/gmail/connect"); window.location.href = r.url; }} />
               </div>
+                </div>
+              </details>
             </>
           )}
         </Section>

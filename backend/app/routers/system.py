@@ -168,6 +168,7 @@ def get_settings_api(db: Session = Depends(get_db)):
 
 
 LOCKED = {"outreach.require_approval", "gmail.address", "gmail.last_sync", "gmail.refresh_token",
+          "gmail.script_url", "gmail.script_key",
           "autopilot.last_run", "local.cursor"}
 
 
@@ -256,6 +257,23 @@ def notify_test(db: Session = Depends(get_db)):
 def gmail_connect(db: Session = Depends(get_db)):
     try:
         return {"url": gmail.auth_url(db)}
+    except gmail.GmailError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.get("/gmail/script", dependencies=owner_only)
+def gmail_script(db: Session = Depends(get_db)):
+    return {"code": gmail.script_source(db)}
+
+
+class ScriptConnectIn(BaseModel):
+    url: str
+
+
+@router.post("/gmail/script/connect", dependencies=owner_only)
+def gmail_script_connect(data: ScriptConnectIn, db: Session = Depends(get_db)):
+    try:
+        return {"address": gmail.connect_script(db, data.url)}
     except gmail.GmailError as e:
         raise HTTPException(400, str(e)) from e
 

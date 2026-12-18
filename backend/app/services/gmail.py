@@ -41,7 +41,109 @@ def redirect_uri() -> str:
 
 
 def connected(db: Session) -> bool:
-    return bool(ss.get(db, "gmail.refresh_token"))
+    return bool(ss.get(db, "gmail.refresh_token")) or _bridge_ready(db)
+
+
+# ------------------------------------------------------------------ Apps Script bridge
+# The easy way to connect: the owner pastes a tiny script into script.google.com and deploys it as a web app.
+# DevPilot asks it (with a private key) for a short-lived Gmail access token, then uses the normal Gmail API.
+# No Google Cloud project, client ID or secret is needed, and it works on hosts that block SMTP ports.
+
+SCRIPT_URL_PREFIX = "https://script.google.com/macros/s/"
+
+SCRIPT_TEMPLATE = """// DevPilot mail bridge: lets your DevPilot send from your Gmail and read replies to its emails.
+// Keep this key private. Anyone with it AND your web app link could use your Gmail.
+const DEVPILOT_KEY = "__KEY__";
+
+function doPost(e) {
+  var req = {};
+  try { req = JSON.parse(e.postData.contents); } catch (err) {}
+  if (req.key !== DEVPILOT_KEY) return answer({ error: "wrong key" });
+  if (req.action === "token") {
+    return answer({ token: ScriptApp.getOAuthToken(), email: Session.getEffectiveUser().getEmail() });
+  }
+  return answer({ error: "unknown action" });
+}
+
+function answer(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// Click Run on this once so Google asks you for Gmail permission.
+function authorize() {
+  GmailApp.getInboxUnreadCount();
+}
+"""
+
+
+def _bridge(db: Session) -> tuple[str, str]:
+    return (str(ss.get(db, "gmail.script_url") or "").strip(), str(ss.get(db, "gmail.script_key") or "").strip())
+
+
+def _bridge_ready(db: Session) -> bool:
+    url, key = _bridge(db)
+    return bool(url and key)
+
+
+def script_source(db: Session) -> str:
+    key = str(ss.get(db, "gmail.script_key") or "")
+    if not key:
+        key = secrets.token_urlsafe(32)
+        ss.put(db, "gmail.script_key", key)
+        db.commit()
+    return SCRIPT_TEMPLATE.replace("__KEY__", key)
+
+
+def _bridge_token(db: Session, url: str = "", key: str = "") -> dict:
+    if not url:
+        url, key = _bridge(db)
+    try:
+        # Apps Script answers a POST with a redirect to the result, which must be fetched with GET.
+        r = httpx.post(url, json={"key": key, "action": "token"}, follow_redirects=True, timeout=30)
+    except httpx.HTTPError as e:
+        raise GmailError(f"Couldn't reach your Apps Script: {e}") from e
+    try:
+        data = r.json()
+    except ValueError:
+        text = r.text.lower()
+        if "sign in" in text or "accounts.google.com" in text or r.status_code in (401, 403):
+            raise GmailError("Your Apps Script isn't public. In Deploy > Manage deployments, set Who has access "
+                             "to Anyone, then copy the new link") from None
+        raise GmailError("That link didn't answer like the DevPilot script. Check you copied the Web app URL "
+                         "ending in /exec, and that you pasted the whole script") from None
+    if data.get("error") == "wrong key":
+        raise GmailError("The script's key doesn't match. Copy the script from DevPilot again, replace all the "
+                         "code in Apps Script, then Deploy > Manage deployments > edit > New version")
+    if not data.get("token"):
+        raise GmailError(f"Your Apps Script answered with an error: {str(data.get('error') or data)[:200]}. If it "
+                         "mentions permission, click Run on the authorize function in the script editor first")
+    return data
+
+
+def connect_script(db: Session, url: str) -> str:
+    url = "".join((url or "").split())
+    if not url.startswith(SCRIPT_URL_PREFIX) or not url.rstrip("/").endswith("/exec"):
+        raise GmailError("Paste the Web app URL from Apps Script. It starts with "
+                         "https://script.google.com/macros/s/ and ends with /exec")
+    key = str(ss.get(db, "gmail.script_key") or "")
+    if not key:
+        raise GmailError("Copy the script from DevPilot first, so it has your private key")
+    data = _bridge_token(db, url, key)
+    _token_cache["t"] = (data["token"], time.time() + 45 * 60)
+    try:
+        profile = _get(db, "/profile")
+    except GmailError as e:
+        _token_cache.clear()
+        if "has not been used" in str(e) or "disabled" in str(e) or "403" in str(e):
+            raise GmailError("Google needs the Gmail service turned on for your script. In the script editor, "
+                             "click Services (+) on the left, choose Gmail API, click Add, then Deploy > Manage "
+                             "deployments > edit > New version, and connect again") from e
+        raise
+    ss.put(db, "gmail.script_url", url)
+    ss.put(db, "gmail.refresh_token", "")
+    ss.put(db, "gmail.address", profile.get("emailAddress", "") or data.get("email", ""))
+    db.commit()
+    return ss.get(db, "gmail.address")
 
 
 def _client(db: Session) -> tuple[str, str]:
@@ -188,6 +290,7 @@ def finish_auth(db: Session, code: str, state: str) -> str:
 def disconnect(db: Session) -> None:
     ss.put(db, "gmail.refresh_token", "")
     ss.put(db, "gmail.address", "")
+    ss.put(db, "gmail.script_url", "")
     _token_cache.clear()
 
 
@@ -195,6 +298,10 @@ def _access_token(db: Session) -> str:
     tok = _token_cache.get("t")
     if tok and tok[1] > time.time():
         return tok[0]
+    if _bridge_ready(db) and not ss.get(db, "gmail.refresh_token"):
+        data = _bridge_token(db)
+        _token_cache["t"] = (data["token"], time.time() + 45 * 60)
+        return data["token"]
     refresh = ss.get(db, "gmail.refresh_token")
     if not refresh:
         raise GmailError("Gmail is not connected")

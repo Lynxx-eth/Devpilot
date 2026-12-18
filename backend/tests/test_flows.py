@@ -391,3 +391,49 @@ def test_gmail_credential_check(client, monkeypatch):
     assert client.post("/api/gmail/check").json()["ok"] is True
     r = client.post("/api/gmail/check").json()
     assert r["ok"] is False and "1234" in r["message"]
+
+
+def test_gmail_apps_script_bridge(client, monkeypatch):
+    import httpx
+    code = client.get("/api/gmail/script").json()["code"]
+    assert "DEVPILOT_KEY" in code and "__KEY__" not in code
+    key = code.split('const DEVPILOT_KEY = "')[1].split('"')[0]
+    gmail._token_cache.clear()
+
+    r = client.post("/api/gmail/script/connect", json={"url": "https://example.com/exec"})
+    assert r.status_code == 400 and "script.google.com" in r.json()["detail"]
+
+    seen = {}
+
+    def fake_post(url, json=None, **kw):
+        seen["key"] = json["key"]
+        if json["key"] != key:
+            return httpx.Response(200, json={"error": "wrong key"})
+        return httpx.Response(200, json={"token": "ya29.test", "email": "me@gmail.com"})
+
+    def fake_get(url, params=None, headers=None, timeout=None):
+        assert headers["Authorization"] == "Bearer ya29.test"
+        return httpx.Response(200, json={"emailAddress": "me@gmail.com"})
+
+    monkeypatch.setattr(gmail.httpx, "post", fake_post)
+    monkeypatch.setattr(gmail.httpx, "get", fake_get)
+    url = "https://script.google.com/macros/s/AKfy123/exec"
+    r = client.post("/api/gmail/script/connect", json={"url": url})
+    assert r.status_code == 200 and r.json()["address"] == "me@gmail.com"
+    assert seen["key"] == key
+    from app.db import SessionLocal
+    db = SessionLocal()
+    assert gmail.connected(db)
+    gmail._token_cache.clear()
+    assert gmail._access_token(db) == "ya29.test"  # fresh token comes from the script, no refresh token needed
+    db.close()
+    # The bridge settings can't be changed through the generic settings endpoint.
+    client.put("/api/settings", json={"gmail.script_url": "https://evil.example/exec"})
+    db = SessionLocal()
+    from app.services import settings_store as ss
+    assert ss.get(db, "gmail.script_url") == url
+    db.close()
+    assert client.post("/api/gmail/disconnect").status_code == 200
+    db = SessionLocal()
+    assert not gmail.connected(db)
+    db.close()

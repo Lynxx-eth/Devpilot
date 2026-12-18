@@ -60,11 +60,12 @@ DEFAULTS: dict[str, Any] = {
     "notify.email_enabled": False,
     # Gmail
     "gmail.client_id": "",
+    "gmail.script_url": "",
     "gmail.address": "",
     "gmail.last_sync": None,
 }
 
-SECRET_KEYS = {"ai.openai_key", "ai.gemini_key", "notify.telegram_token", "gmail.client_secret", "gmail.refresh_token",
+SECRET_KEYS = {"ai.openai_key", "ai.gemini_key", "notify.telegram_token", "gmail.client_secret", "gmail.refresh_token", "gmail.script_key",
                "google.places_key"}
 
 
